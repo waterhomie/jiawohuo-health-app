@@ -1,0 +1,192 @@
+export type Category = "diet" | "exercise" | "sleep";
+
+export type HealthRecord = {
+  id: string;
+  category: Category;
+  occurred_at: string;
+  value: number | null;
+  unit: string | null;
+  source: "manual" | "import";
+  note: string;
+  created_at: string;
+  estimated: boolean;
+  kind: string | null;
+  start_at: string | null;
+  end_at: string | null;
+};
+
+export type NewRecord = {
+  category: Category;
+  occurred_at: string;
+  value: number | null;
+  unit: string | null;
+  note: string;
+  estimated?: boolean;
+  kind?: string | null;
+  start_at?: string | null;
+  end_at?: string | null;
+};
+
+export type TrendDay = { date: string; total: number; count: number };
+
+export type Trend = {
+  category: Category;
+  unit: string;
+  days: TrendDay[];
+  missing: string[];
+  total: number;
+  recorded_days: number;
+  other_units: { unit: string; total: number }[];
+  rhythm?: {
+    samples: number;
+    avg_bedtime: string | null;
+    avg_wake: string | null;
+    bedtime_spread_minutes: number;
+  };
+};
+
+export type Estimate = {
+  value: number | null;
+  matched: string[];
+  mock: boolean;
+};
+
+export type Interpret = {
+  text: string;
+  basis: string[];
+  suggestion: string;
+  mock: boolean;
+};
+
+async function read<T>(res: Response): Promise<T> {
+  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+  return res.json() as Promise<T>;
+}
+
+export const listRecords = (category: Category, date: string) =>
+  fetch(`/api/records?category=${category}&date=${date}`).then((r) => read<HealthRecord[]>(r));
+
+export const createRecord = (input: NewRecord) =>
+  fetch("/api/records", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  }).then((r) => read<HealthRecord>(r));
+
+export const deleteRecord = (id: string) =>
+  fetch(`/api/records/${id}`, { method: "DELETE" }).then((r) => {
+    if (!r.ok) throw new Error(`${r.status} 删除失败`);
+  });
+
+export const interpret = (category: Category, date: string) =>
+  fetch("/api/interpret", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ category, date }),
+  }).then((r) => read<Interpret>(r));
+
+export const estimate = (text: string) =>
+  fetch("/api/estimate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
+  }).then((r) => read<Estimate>(r));
+
+export const updateRecord = (
+  id: string,
+  value: number | null,
+  extra?: { start_at?: string | null; end_at?: string | null; note?: string },
+) =>
+  fetch(`/api/records/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ value, estimated: false, ...extra }),
+  }).then((r) => read<HealthRecord>(r));
+
+export const trends = (category: Category, days = 7, end?: string) =>
+  fetch(`/api/trends?category=${category}&days=${days}${end ? `&end=${end}` : ""}`).then((r) => read<Trend>(r));
+
+export const weightRecords = (days = 30, end?: string) =>
+  fetch(`/api/weight-records?days=${days}${end ? `&end=${end}` : ""}`).then((r) => read<HealthRecord[]>(r));
+
+export const exportUrl = (format: "csv" | "json" | "md") => `/api/export?format=${format}`;
+
+export type ImportPreview = {
+  total: number;
+  sample: { category: string; occurred_at: string; value: number | null; unit: string; note: string }[];
+  errors: { line: number; reason: string }[];
+  duplicates: number;
+  ignored: Record<string, number>;
+};
+
+export type ImportResult = {
+  inserted: number;
+  skipped: number;
+  errors: { line: number; reason: string }[];
+  ignored: Record<string, number>;
+};
+
+export const templateUrl = "/api/import/template";
+
+const postImport = <T,>(path: string, text: string) =>
+  fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
+  }).then((r) => read<T>(r));
+
+export const importPreview = (text: string) => postImport<ImportPreview>("/api/import/preview", text);
+
+export const importCommit = (text: string) => postImport<ImportResult>("/api/import/commit", text);
+
+const postAppleHealth = <T,>(path: string, file: File) =>
+  fetch(`${path}?filename=${encodeURIComponent(file.name)}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/octet-stream" },
+    body: file,
+  }).then((r) => read<T>(r));
+
+export const appleHealthPreview = (file: File) =>
+  postAppleHealth<ImportPreview>("/api/import/apple-health/preview", file);
+
+export const appleHealthCommit = (file: File) =>
+  postAppleHealth<ImportResult>("/api/import/apple-health/commit", file);
+
+export type ResetPreview = { records: number; goals: number };
+export type ResetResult = { deleted_records: number; deleted_goals: number };
+export const resetPreview = () => fetch("/api/reset/preview").then((r) => read<ResetPreview>(r));
+export const resetAll = (confirmation: string) =>
+  fetch("/api/reset", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ confirmation }),
+  }).then((r) => read<ResetResult>(r));
+
+export type ModelCheck = { status: "not_configured" | "connected" | "failed"; message: string };
+export const checkModelConnection = () =>
+  fetch("/api/model/check", { method: "POST" }).then((r) => read<ModelCheck>(r));
+
+export type Overview = {
+  start: string;
+  end: string;
+  days: number;
+  categories: Record<Category, Trend>;
+};
+
+export const overview = (days = 7, end?: string) =>
+  fetch(`/api/overview?days=${days}${end ? `&end=${end}` : ""}`).then((r) => read<Overview>(r));
+
+export type Goals = {
+  target_weight_kg: number | null;
+  target_sleep_hours: number | null;
+  target_exercise_minutes: number | null;
+};
+
+export const getGoals = () => fetch("/api/goals").then((r) => read<Goals>(r));
+
+export const putGoals = (goals: Goals) =>
+  fetch("/api/goals", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(goals),
+  }).then((r) => read<Goals>(r));

@@ -1,0 +1,411 @@
+"""Regression tests for date/unit aggregation and CSV import parsing."""
+import unittest
+from datetime import date
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+import zipfile
+
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+from app import advisor, apple_health, db, importer, llm, main, mock, stats
+from app.schemas import Goals, Record
+
+
+def record(*, category="exercise", occurred_at="2026-11-21T12:00:00", value=1,
+           unit="分钟", start_at=None, end_at=None, note=""):
+    return Record(
+        id=f"{occurred_at}-{unit}-{value}-{note}", category=category,
+        occurred_at=occurred_at, value=value, unit=unit, source="manual",
+        note=note, created_at="2026-11-21T12:00:00", estimated=False,
+        kind=None, start_at=start_at, end_at=end_at,
+    )
+
+
+class TrendTests(unittest.TestCase):
+    def test_different_units_are_separate_and_missing_days_stay_missing(self):
+        result = stats.trend([
+            record(occurred_at="2026-11-20T08:00:00", value=30),
+            record(occurred_at="2026-11-20T09:00:00", value=2400, unit="步"),
+        ], 3, date(2026, 11, 21), "分钟")
+        self.assertEqual(result["unit"], "分钟")
+        self.assertEqual(result["total"], 30)
+        self.assertEqual(result["recorded_days"], 1)
+        self.assertEqual(result["missing"], ["2026-11-19", "2026-11-21"])
+        self.assertEqual(result["other_units"], [{"unit": "步", "total": 2400}])
+
+    def test_uses_most_common_unit_when_default_unit_absent(self):
+        result = stats.trend([
+            record(value=3000, unit="步"), record(value=12, unit="步"),
+            record(value=20, unit="公里"),
+        ], 1, date(2026, 11, 21), "分钟")
+        self.assertEqual(result["unit"], "步")
+        self.assertEqual(result["total"], 3012)
+        self.assertEqual(result["other_units"], [{"unit": "公里", "total": 20}])
+
+    def test_sleep_duration_and_rhythm_cross_midnight(self):
+        self.assertEqual(stats.duration_hours("2026-11-20T23:40:00", "2026-11-21T07:10:00"), 7.5)
+        rhythm = stats.sleep_rhythm([record(
+            category="sleep", unit="小时", start_at="2026-11-20T23:40:00",
+            end_at="2026-11-21T07:10:00")])
+        self.assertEqual(rhythm["avg_bedtime"], "23:40")
+        self.assertEqual(rhythm["avg_wake"], "07:10")
+
+
+class ImporterTests(unittest.TestCase):
+    def test_bom_and_supported_chinese_category_parse(self):
+        parsed = importer.parse("\ufeff日期时间,类别,数值,单位,说明\n2026-11-21 08:10,运动,3200,步,晨跑\n")
+        self.assertEqual(parsed["errors"], [])
+        self.assertEqual(parsed["rows"][0]["category"], "exercise")
+        self.assertEqual(parsed["rows"][0]["unit"], "步")
+        self.assertEqual(parsed["rows"][0]["note"], "晨跑")
+
+    def test_reports_missing_headers_and_invalid_rows_with_line_numbers(self):
+        missing = importer.parse("类别,数值\n运动,3\n")
+        self.assertIn("缺列", missing["errors"][0]["reason"])
+        bad = importer.parse(
+            "日期时间,类别,数值,单位,说明\n"
+            "not-a-date,睡眠,7,小时,\n"
+            "2026-11-21 08:10,运动,abc,分钟,\n"
+            "2026-11-21 08:10,其他,2,次,\n"
+        )
+        self.assertEqual([e["line"] for e in bad["errors"]], [2, 3, 4])
+        self.assertEqual(bad["rows"], [])
+    def test_header_aliases_normalize_case_and_whitespace_and_detect_collisions(self):
+        aliases = importer.parse(
+            " DATETIME , CATEGORY , AMOUNT , UNIT , DESCRIPTION \n"
+            "2026-11-21 08:10, EXERCISE , 35 , minutes , Walk \n"
+        )
+        self.assertEqual(aliases["errors"], [])
+        self.assertEqual(aliases["rows"][0]["category"], "exercise")
+        self.assertEqual(aliases["rows"][0]["value"], 35)
+        collision = importer.parse(
+            "datetime,timestamp,category,value,unit,note\n"
+            "2026-11-21 08:10,2026-11-21 08:10,diet,1,kcal,test\n"
+        )
+        self.assertIn("冲突", collision["errors"][0]["reason"])
+
+
+class AppleHealthParserTests(unittest.TestCase):
+    XML = b'''<?xml version="1.0"?><HealthData>
+      <Record type="HKQuantityTypeIdentifierBodyMass" startDate="2026-11-20 07:00:00 +0800" endDate="2026-11-20 07:00:00 +0800" value="150" unit="lb"/>
+      <Record type="HKQuantityTypeIdentifierStepCount" startDate="2026-11-20 08:00:00 +0800" endDate="2026-11-20 08:00:00 +0800" value="3200" unit="count"/>
+      <Workout workoutActivityType="HKWorkoutActivityTypeRunning" startDate="2026-11-20 09:00:00 +0800" endDate="2026-11-20 09:30:00 +0800" duration="30" durationUnit="min"/>
+      <Record type="HKCategoryTypeIdentifierSleepAnalysis" startDate="2026-11-19 23:00:00 +0800" endDate="2026-11-20 01:00:00 +0800" value="HKCategoryValueSleepAnalysisAsleepCore"/>
+      <Record type="HKCategoryTypeIdentifierSleepAnalysis" startDate="2026-11-20 00:30:00 +0800" endDate="2026-11-20 03:00:00 +0800" value="HKCategoryValueSleepAnalysisAsleepREM"/>
+      <Record type="HKCategoryTypeIdentifierSleepAnalysis" startDate="2026-11-20 03:00:00 +0800" endDate="2026-11-20 03:10:00 +0800" value="HKCategoryValueSleepAnalysisAwake"/>
+      <Record type="HKQuantityTypeIdentifierHeartRate" startDate="2026-11-20 10:00:00 +0800" endDate="2026-11-20 10:00:00 +0800" value="70" unit="count/min"/>
+    </HealthData>'''
+
+    def test_maps_supported_types_merges_sleep_and_reports_ignored_types(self):
+        parsed = apple_health.parse(self.XML, "export.xml")
+        self.assertEqual(len(parsed["rows"]), 4)
+        weight = next(row for row in parsed["rows"] if row["kind"] == "weight")
+        self.assertAlmostEqual(weight["value"], 68.0388555, places=5)
+        sleep = next(row for row in parsed["rows"] if row["category"] == "sleep")
+        self.assertEqual(sleep["value"], 4.0)
+        self.assertEqual(sleep["start_at"], "2026-11-19T23:00:00")
+        self.assertEqual(parsed["ignored"]["HKQuantityTypeIdentifierHeartRate"], 1)
+
+    def test_zip_security_and_size_limits(self):
+        archive = BytesIO()
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zipped:
+            zipped.writestr("apple_health_export/export.xml", self.XML)
+        self.assertEqual(len(apple_health.parse(archive.getvalue(), "health.zip")["rows"]), 4)
+        for dangerous in (
+            b"<!DOCTYPE HealthData [<!ENTITY x 'bad'>]><HealthData/>",
+            b"<NotHealthData/>",
+        ):
+            with self.subTest(dangerous=dangerous[:20]), self.assertRaises(apple_health.AppleHealthError):
+                apple_health.parse(dangerous, "bad.xml")
+        with patch.object(apple_health, "UPLOAD_LIMIT", 4):
+            with self.assertRaisesRegex(apple_health.AppleHealthError, "50 MB"):
+                apple_health.parse(b"12345", "too-big.xml")
+
+
+class AdviceTests(unittest.TestCase):
+    def test_mock_never_adds_steps_to_minutes_or_applies_minutes_goal_to_steps(self):
+        result = mock.build("exercise", [
+            record(value=45, unit="分钟"),
+            record(occurred_at="2026-11-21T13:00:00", value=6000, unit="步"),
+        ], Goals(target_exercise_minutes=60))
+        self.assertIn("45 分钟", result["text"])
+        self.assertIn("6000 步", result["text"])
+        self.assertIn("还差 15 分钟", result["suggestion"])
+
+        steps_only = mock.build("exercise", [record(value=6000, unit="步")], Goals(target_exercise_minutes=60))
+        self.assertNotIn("目标", steps_only["suggestion"])
+        self.assertNotIn("分钟", steps_only["text"])
+
+    def test_zero_values_are_visible_and_empty_advice_does_not_claim_unobserved_facts(self):
+        zero = record(value=0, unit="kcal")
+        self.assertIn("0 kcal", mock.build("diet", [zero])["basis"][0])
+        self.assertIn("0 kcal", advisor._facts(
+            "diet", [zero], {"total": 0, "unit": "kcal", "recorded_days": 1, "missing": [], "other_units": []}, Goals()))
+        empty = mock.build("sleep", [])
+        self.assertNotIn("右下角", empty["suggestion"])
+        self.assertIn("所选日期还没有睡眠记录", empty["text"])
+
+    def test_goals_reject_zero_and_negative_targets(self):
+        for field in ("target_weight_kg", "target_sleep_hours", "target_exercise_minutes"):
+            with self.subTest(field=field), self.assertRaises(ValidationError):
+                Goals(**{field: 0})
+            with self.subTest(field=field, value=-1), self.assertRaises(ValidationError):
+                Goals(**{field: -1})
+
+    def test_malformed_model_responses_fall_back_and_valid_json_is_accepted(self):
+        trend = {"total": 0, "unit": "kcal", "recorded_days": 0, "missing": [], "other_units": []}
+        for raw in ("not json", "[]", "null", '{"text": 4, "suggestion": "ok"}', '{"text": "", "suggestion": "ok"}'):
+            with self.subTest(raw=raw), patch("app.advisor.llm.configured", return_value=True), patch(
+                "app.advisor.llm.chat", return_value=raw
+            ):
+                self.assertTrue(advisor.build("diet", [], trend, Goals())["mock"])
+
+        with patch("app.advisor.llm.configured", return_value=True), patch(
+            "app.advisor.llm.chat", return_value='```json\n{"text":"  有记录  ","suggestion":"  持续记录  "}\n```'
+        ):
+            result = advisor.build("diet", [], trend, Goals())
+        self.assertFalse(result["mock"])
+        self.assertEqual(result["text"], "有记录")
+        self.assertEqual(result["suggestion"], "持续记录")
+
+
+class ImportEndpointTests(unittest.TestCase):
+    def test_deduplication_distinguishes_units_and_skips_exact_reimports(self):
+        csv_text = (
+            "日期时间,类别,数值,单位,说明\n"
+            "2026-11-21 08:10,运动,3000,步,晨间活动\n"
+            "2026-11-21 08:10,运动,3000,米,晨间活动\n"
+        )
+        with TemporaryDirectory() as temp_dir:
+            isolated_db = Path(temp_dir) / "test.sqlite"
+            with patch.object(db, "DB_PATH", isolated_db):
+                with TestClient(main.app) as client:
+                    preview = client.post("/api/import/preview", json={"text": csv_text}).json()
+                    self.assertEqual(preview["total"], 2, preview)
+                    self.assertEqual(preview["duplicates"], 0)
+
+                    first = client.post("/api/import/commit", json={"text": csv_text}).json()
+                    self.assertEqual((first["inserted"], first["skipped"]), (2, 0))
+                    second = client.post("/api/import/commit", json={"text": csv_text}).json()
+                    self.assertEqual((second["inserted"], second["skipped"]), (0, 2))
+
+
+    def test_apple_health_preview_then_commit_reuses_import_deduplication(self):
+        with TemporaryDirectory() as temp_dir:
+            with patch.object(db, "DB_PATH", Path(temp_dir) / "apple-import.sqlite"):
+                with TestClient(main.app) as client:
+                    url = "/api/import/apple-health/preview?filename=health.xml"
+                    preview = client.post(url, content=AppleHealthParserTests.XML)
+                    self.assertEqual(preview.status_code, 200, preview.text)
+                    self.assertEqual(preview.json()["total"], 4)
+                    committed = client.post(
+                        "/api/import/apple-health/commit?filename=health.xml",
+                        content=AppleHealthParserTests.XML,
+                    )
+                    self.assertEqual(committed.status_code, 200, committed.text)
+                    self.assertEqual(committed.json()["inserted"], 4)
+                    again = client.post(url, content=AppleHealthParserTests.XML)
+                    self.assertEqual(again.json()["duplicates"], 4)
+
+    def test_csv_export_import_preserves_sleep_times_and_record_metadata(self):
+        with TemporaryDirectory() as temp_dir:
+            isolated_db = Path(temp_dir) / "roundtrip.sqlite"
+            with patch.object(db, "DB_PATH", isolated_db):
+                with TestClient(main.app) as client:
+                    created = client.post("/api/records", json={
+                        "category": "sleep",
+                        "occurred_at": "2026-11-20T07:00:00",
+                        "value": 7.5,
+                        "unit": "小时",
+                        "source": "manual",
+                        "estimated": False,
+                        "note": "跨夜,睡眠记录",
+                        "start_at": "2026-11-19T23:30:00",
+                        "end_at": "2026-11-20T07:00:00",
+                    })
+                    self.assertEqual(created.status_code, 201)
+                    record_id = created.json()["id"]
+                    exported = client.get("/api/export?format=csv").text
+                    self.assertIn("开始时间", exported)
+                    self.assertIn('"跨夜,睡眠记录"', exported)
+                    client.delete(f"/api/records/{record_id}")
+
+                    imported = client.post("/api/import/commit", json={"text": exported}).json()
+                    self.assertEqual((imported["inserted"], imported["skipped"]), (1, 0))
+                    restored = client.get("/api/records?category=sleep&date=2026-11-20").json()[0]
+                    self.assertEqual(restored["start_at"], "2026-11-19T23:30:00")
+                    self.assertEqual(restored["end_at"], "2026-11-20T07:00:00")
+                    self.assertEqual(restored["note"], "跨夜,睡眠记录")
+                    self.assertEqual(restored["source"], "manual")
+                    self.assertFalse(restored["estimated"])
+
+    def test_sleep_record_round_trip_and_cross_midnight_edit(self):
+        with TemporaryDirectory() as temp_dir:
+            isolated_db = Path(temp_dir) / "records.sqlite"
+            with patch.object(db, "DB_PATH", isolated_db):
+                with TestClient(main.app) as client:
+                    created = client.post("/api/records", json={
+                        "category": "sleep",
+                        "occurred_at": "2026-11-20T07:00:00",
+                        "value": None,
+                        "unit": "小时",
+                        "note": "睡眠测试",
+                        "start_at": "2026-11-19T23:30:00",
+                        "end_at": "2026-11-20T07:00:00",
+                    })
+                    self.assertEqual(created.status_code, 201)
+                    record_id = created.json()["id"]
+                    self.assertEqual(created.json()["value"], 7.5)
+                    self.assertEqual(len(client.get("/api/records?category=sleep&date=2026-11-20").json()), 1)
+
+                    edited = client.patch(f"/api/records/{record_id}", json={
+                        "value": None,
+                        "start_at": "2026-11-19T22:45:00",
+                        "end_at": "2026-11-20T06:45:00",
+                    })
+                    self.assertEqual(edited.status_code, 200)
+                    self.assertEqual(edited.json()["value"], 8.0)
+                    self.assertEqual(edited.json()["occurred_at"], "2026-11-20T07:00:00")
+                    self.assertEqual(client.delete(f"/api/records/{record_id}").status_code, 204)
+                    self.assertEqual(client.get("/api/records?category=sleep&date=2026-11-20").json(), [])
+
+
+class WeightRecordTests(unittest.TestCase):
+    def test_weight_validation_history_edit_and_food_aggregates(self):
+        with TemporaryDirectory() as temp_dir:
+            isolated_db = Path(temp_dir) / "weight.sqlite"
+            with patch.object(db, "DB_PATH", isolated_db):
+                with TestClient(main.app) as client:
+                    def create(category, occurred_at, value, unit, kind=None, note=""):
+                        return client.post("/api/records", json={
+                            "category": category,
+                            "occurred_at": occurred_at,
+                            "value": value,
+                            "unit": unit,
+                            "kind": kind,
+                            "note": note,
+                        })
+
+                    early = create("diet", "2026-11-18T07:30:00", 69.2, "kg", "weight")
+                    latest = create("diet", "2026-11-20T07:45:00", 68.8, "kg", "weight")
+                    food = create("diet", "2026-11-20T12:00:00", 520, "kcal", note="午饭")
+                    old = create("diet", "2026-11-01T07:30:00", 70, "kg", "weight")
+                    self.assertEqual([r.status_code for r in (early, latest, food, old)], [201] * 4)
+
+                    self.assertEqual(
+                        create("diet", "2026-11-21T07:30:00", 0, "kg", "weight").status_code,
+                        422,
+                    )
+                    self.assertEqual(
+                        create("diet", "2026-11-21T07:30:00", 60, "kcal", "weight").status_code,
+                        422,
+                    )
+                    self.assertEqual(
+                        create("exercise", "2026-11-21T07:30:00", 60, "kg", "weight").status_code,
+                        422,
+                    )
+
+                    history = client.get("/api/weight-records?days=7&end=2026-11-21")
+                    self.assertEqual([r["value"] for r in history.json()], [68.8, 69.2])
+                    self.assertTrue(all(r["kind"] == "weight" and r["unit"] == "kg" for r in history.json()))
+
+                    trend = client.get("/api/trends?category=diet&days=7&end=2026-11-21").json()
+                    overview = client.get("/api/overview?days=7&end=2026-11-21").json()
+                    self.assertEqual(trend["total"], 520)
+                    self.assertEqual(overview["categories"]["diet"]["total"], 520)
+
+                    record_id = latest.json()["id"]
+                    self.assertEqual(client.patch(f"/api/records/{record_id}", json={"value": 0}).status_code, 422)
+                    edited = client.patch(f"/api/records/{record_id}", json={"note": "晨起"})
+                    self.assertEqual(edited.status_code, 200)
+                    self.assertEqual(edited.json()["value"], 68.8)
+                    self.assertEqual(edited.json()["note"], "晨起")
+
+                    exported = client.get("/api/export?format=csv").text
+                    self.assertIn("weight", exported)
+                    self.assertIn("kg", exported)
+
+    def test_weight_csv_requires_diet_positive_kg(self):
+        header = "日期时间,类别,数值,单位,说明,类型"
+        valid = importer.parse(
+            header + chr(10) + "2026-11-21 07:30,饮食,68.5,kg,晨起,weight" + chr(10)
+        )
+        self.assertEqual(valid["errors"], [])
+        self.assertEqual(valid["rows"][0]["kind"], "weight")
+
+        invalid = importer.parse(
+            header + chr(10)
+            + "2026-11-21 07:30,饮食,0,kg,晨起,weight" + chr(10)
+            + "2026-11-21 07:30,饮食,68,kcal,晨起,weight" + chr(10)
+        )
+        self.assertEqual(len(invalid["errors"]), 2)
+        self.assertEqual(invalid["rows"], [])
+
+
+class ResetAndModelEndpointTests(unittest.TestCase):
+    def test_reset_requires_exact_phrase_and_clears_records_and_goals_transactionally(self):
+        with TemporaryDirectory() as temp_dir:
+            with patch.object(db, "DB_PATH", Path(temp_dir) / "reset.sqlite"):
+                with TestClient(main.app) as client:
+                    created = client.post("/api/records", json={
+                        "category": "diet", "occurred_at": "2026-11-21T12:00:00",
+                        "value": 500, "unit": "kcal", "note": "synthetic test",
+                    })
+                    self.assertEqual(created.status_code, 201)
+                    client.put("/api/goals", json={
+                        "target_weight_kg": 60, "target_sleep_hours": 8,
+                        "target_exercise_minutes": 30,
+                    })
+                    self.assertEqual(client.get("/api/reset/preview").json(), {"records": 1, "goals": 1})
+                    rejected = client.post("/api/reset", json={"confirmation": "清空记录"})
+                    self.assertEqual(rejected.status_code, 400)
+                    self.assertEqual(client.get("/api/reset/preview").json(), {"records": 1, "goals": 1})
+                    cleared = client.post("/api/reset", json={"confirmation": "清空全部数据"})
+                    self.assertEqual(cleared.json(), {"deleted_records": 1, "deleted_goals": 1})
+                    self.assertEqual(client.get("/api/reset/preview").json(), {"records": 0, "goals": 0})
+                    self.assertEqual(client.get("/api/goals").json(), {
+                        "target_weight_kg": None, "target_sleep_hours": None,
+                        "target_exercise_minutes": None,
+                    })
+
+    def test_model_check_is_sanitized_and_does_not_require_live_credentials(self):
+        with patch("app.llm._load_env", return_value={}):
+            status, message = llm.check_connection()
+        self.assertEqual(status, "not_configured")
+        self.assertIn("未发送", message)
+
+        class Response:
+            def raise_for_status(self):
+                pass
+
+            @staticmethod
+            def json():
+                return {"choices": [{"message": {"content": "OK"}}]}
+
+        secret = "synthetic-secret-that-must-not-leak"
+        with patch("app.llm._load_env", return_value={
+            "LLM_API_KEY": secret, "LLM_BASE_URL": "https://model.example/v1", "LLM_MODEL": "test-model",
+        }), patch("app.llm.httpx.post", return_value=Response()) as send:
+            status, message = llm.check_connection()
+        self.assertEqual(status, "connected")
+        self.assertNotIn(secret, message)
+        sent_body = send.call_args.kwargs["json"]
+        self.assertNotIn("health", str(sent_body).lower())
+
+        class BrokenResponse:
+            def raise_for_status(self):
+                raise RuntimeError(f"provider leaked {secret}")
+
+        with patch("app.llm._load_env", return_value={
+            "LLM_API_KEY": secret, "LLM_BASE_URL": "https://model.example/v1", "LLM_MODEL": "test-model",
+        }), patch("app.llm.httpx.post", return_value=BrokenResponse()):
+            status, message = llm.check_connection()
+        self.assertEqual(status, "failed")
+        self.assertNotIn(secret, message)
+
+
+if __name__ == "__main__":
+    unittest.main()

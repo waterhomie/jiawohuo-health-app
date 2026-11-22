@@ -1,0 +1,208 @@
+"""Bounded, read-only parser for Apple Health XML exports."""
+
+from collections import Counter, defaultdict
+from datetime import datetime
+from io import BytesIO
+import re
+import zipfile
+
+UPLOAD_LIMIT = 50 * 1024 * 1024
+XML_LIMIT = 200 * 1024 * 1024
+MAX_ZIP_MEMBERS = 256
+MAX_RECORDS = 1_000_000
+XML_FORBIDDEN = re.compile(br"<!\s*(?:DOCTYPE|ENTITY)", re.IGNORECASE)
+SLEEP_ASLEEP = {
+    "HKCategoryValueSleepAnalysisAsleep",
+    "HKCategoryValueSleepAnalysisAsleepCore",
+    "HKCategoryValueSleepAnalysisAsleepDeep",
+    "HKCategoryValueSleepAnalysisAsleepREM",
+    "HKCategoryValueSleepAnalysisAsleepUnspecified",
+}
+
+
+class AppleHealthError(ValueError):
+    pass
+
+
+def _xml_from_upload(data: bytes, filename: str) -> bytes:
+    if len(data) > UPLOAD_LIMIT:
+        raise AppleHealthError("文件超过 50 MB 上传上限")
+    if filename.lower().endswith(".xml"):
+        xml = data
+    elif filename.lower().endswith(".zip"):
+        try:
+            with zipfile.ZipFile(BytesIO(data)) as archive:
+                infos = archive.infolist()
+                if len(infos) > MAX_ZIP_MEMBERS:
+                    raise AppleHealthError("ZIP 文件成员过多")
+                expected = {"apple_health_export/export.xml", "export.xml"}
+                matches = [info for info in infos if info.filename in expected]
+                if len(matches) != 1:
+                    raise AppleHealthError("ZIP 中必须且只能包含预期位置的 export.xml")
+                info = matches[0]
+                if info.flag_bits & 0x1:
+                    raise AppleHealthError("不支持加密 ZIP 文件")
+                if info.file_size > XML_LIMIT:
+                    raise AppleHealthError("export.xml 解压后超过 200 MB 上限")
+                if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                    raise AppleHealthError("ZIP 使用了不支持的压缩方式")
+                with archive.open(info) as stream:
+                    xml = stream.read(XML_LIMIT + 1)
+                if len(xml) > XML_LIMIT:
+                    raise AppleHealthError("export.xml 解压后超过 200 MB 上限")
+        except AppleHealthError:
+            raise
+        except (zipfile.BadZipFile, OSError, RuntimeError, ValueError) as exc:
+            raise AppleHealthError("ZIP 文件损坏或格式无效") from exc
+    else:
+        raise AppleHealthError("请选择 .xml 或 .zip 文件")
+    if len(xml) > XML_LIMIT:
+        raise AppleHealthError("XML 文件超过 200 MB 处理上限")
+    if XML_FORBIDDEN.search(xml):
+        raise AppleHealthError("不接受包含 DTD 或实体声明的 XML")
+    return xml
+
+
+def _time(value: str) -> datetime:
+    # Preserve the timestamp's displayed local wall time; don't convert to server timezone.
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return parsed.replace(tzinfo=None)
+
+
+def _number(value: str, unit: str | None = None) -> float:
+    number = float(value)
+    if unit and unit.casefold() in ("lb", "lbs", "pound", "pounds"):
+        return number * 0.45359237
+    return number
+
+
+def parse(data: bytes, filename: str) -> dict:
+    """Normalize supported Apple records to the application's import-row shape."""
+    from xml.etree import ElementTree as ET
+
+    xml = _xml_from_upload(data, filename)
+    rows: list[dict] = []
+    errors: list[dict] = []
+    ignored: Counter[str] = Counter()
+    sleep_intervals: dict[str, list[tuple[datetime, datetime]]] = defaultdict(list)
+    try:
+        iterator = ET.iterparse(BytesIO(xml), events=("start", "end"))
+        root_seen = False
+        root = None
+        record_count = 0
+        depth = 0
+        for event, element in iterator:
+            if event == "start":
+                depth += 1
+                if depth > 64 or sum(len(key) + len(value) for key, value in element.attrib.items()) > 65536:
+                    raise AppleHealthError("XML 结构或单条记录属性超过安全上限")
+                if not root_seen:
+                    root_seen = True
+                    root = element
+                    if element.tag != "HealthData":
+                        raise AppleHealthError("XML 根节点不是 HealthData；文件不是 Apple Health 导出")
+                continue
+            depth -= 1
+            if event != "end":
+                continue
+            if element.tag not in ("Record", "Workout"):
+                if element is not root:
+                    element.clear()
+                continue
+            record_count += 1
+            if record_count > MAX_RECORDS:
+                raise AppleHealthError("记录数超过 100 万条处理上限")
+            try:
+                if element.tag == "Record":
+                    kind = element.attrib.get("type", "")
+                    start_text = element.attrib.get("startDate", "")
+                    end_text = element.attrib.get("endDate", "")
+                    value_text = element.attrib.get("value", "")
+                    unit = element.attrib.get("unit", "")
+                    start_at = _time(start_text) if start_text else None
+                    end_at = _time(end_text) if end_text else start_at
+                    if kind in ("HKQuantityTypeIdentifierBodyMass", "HKQuantityTypeIdentifierStepCount") and end_at is None:
+                        raise ValueError("缺少记录时间")
+                    if kind == "HKQuantityTypeIdentifierBodyMass":
+                        value = _number(value_text, unit)
+                        if value <= 0:
+                            raise ValueError("体重值必须大于 0")
+                        rows.append(_row("diet", end_at, value, "kg", "体重", "weight"))
+                    elif kind == "HKQuantityTypeIdentifierStepCount":
+                        value = _number(value_text)
+                        if value < 0:
+                            raise ValueError("步数不能为负数")
+                        rows.append(_row("exercise", end_at, value, "步", "Apple 健康步数", "steps"))
+                    elif kind == "HKCategoryTypeIdentifierSleepAnalysis":
+                        stage = element.attrib.get("value", "")
+                        if stage in SLEEP_ASLEEP:
+                            if not start_at or not end_at or end_at <= start_at:
+                                raise ValueError("睡眠区间时间无效")
+                            sleep_intervals[end_at.date().isoformat()].append((start_at, end_at))
+                        elif stage not in ("HKCategoryValueSleepAnalysisInBed", "HKCategoryValueSleepAnalysisAwake"):
+                            ignored[kind or "未知记录类型"] += 1
+                    else:
+                        ignored[kind or "未知记录类型"] += 1
+                else:
+                    start_at = _time(element.attrib.get("startDate", ""))
+                    end_at = _time(element.attrib.get("endDate", ""))
+                    duration = float(element.attrib.get("duration", ""))
+                    duration_unit = element.attrib.get("durationUnit", "min").casefold()
+                    if duration_unit in ("hr", "hour", "hours", "h"):
+                        duration *= 60
+                    elif duration_unit in ("s", "sec", "second", "seconds"):
+                        duration /= 60
+                    elif duration_unit not in ("min", "minute", "minutes"):
+                        raise ValueError("Workout 时长单位不支持")
+                    if duration < 0 or end_at <= start_at:
+                        raise ValueError("Workout 时间或时长无效")
+                    rows.append(_row("exercise", end_at, duration, "分钟", "Apple 健康运动", "workout", start_at, end_at))
+            except (ValueError, OverflowError) as exc:
+                errors.append({"line": record_count, "reason": f"记录无法解析：{str(exc)[:120]}"})
+            finally:
+                element.clear()
+                if root is not None and element is not root:
+                    try:
+                        root.remove(element)
+                    except ValueError:
+                        # Nested/non-direct elements aren't children of the HealthData root.
+                        pass
+        if not root_seen:
+            raise AppleHealthError("XML 文件为空或结构无效")
+    except AppleHealthError:
+        raise
+    except (ET.ParseError, OSError, ValueError) as exc:
+        raise AppleHealthError("Apple Health XML 格式无效") from exc
+
+    for night, intervals in sleep_intervals.items():
+        intervals.sort()
+        merged: list[list[datetime]] = []
+        for start, end in intervals:
+            if merged and start <= merged[-1][1]:
+                merged[-1][1] = max(merged[-1][1], end)
+            else:
+                merged.append([start, end])
+        seconds = sum((end - start).total_seconds() for start, end in merged)
+        total_hours = seconds / 3600
+        if total_hours > 0:
+            start = min(pair[0] for pair in merged)
+            end = max(pair[1] for pair in merged)
+            rows.append(_row("sleep", end, round(total_hours, 4), "小时", "Apple 健康睡眠", "sleep", start, end))
+
+    return {"rows": rows, "errors": errors, "ignored": dict(ignored)}
+
+
+def _row(category: str, when: datetime, value: float, unit: str, note: str, kind: str,
+         start: datetime | None = None, end: datetime | None = None) -> dict:
+    return {
+        "category": category,
+        "occurred_at": when.isoformat(timespec="seconds"),
+        "value": value,
+        "unit": unit,
+        "source": "import",
+        "estimated": False,
+        "kind": kind,
+        "start_at": start.isoformat(timespec="seconds") if start else None,
+        "end_at": end.isoformat(timespec="seconds") if end else None,
+        "note": note,
+    }
