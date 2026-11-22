@@ -33,7 +33,7 @@ import {
   type Overview,
   type Trend,
 } from "./api";
-import { ICONS, TABS, referenceFor } from "./constants";
+import { ICONS, TABS, scaleMaxFor } from "./constants";
 import { clock, nowTime, today } from "./lib/time";
 import { cn } from "./lib/utils";
 import { Download, Play, Plus, Settings, Sparkles, Square, Upload } from "lucide-react";
@@ -411,9 +411,20 @@ export default function App() {
             <span className="text-xs tabular-nums text-muted-foreground">
               {trend.recorded_days}/7 天有记录
             </span>
+            {tab === "sleep" && goals.target_sleep_hours != null && (
+              <span className="text-xs text-muted-foreground">
+                目标 {goals.target_sleep_hours} h
+                {goals.target_sleep_hours > scaleMaxFor("sleep", goals) ? "（超出刻度）" : ""}
+              </span>
+            )}
           </div>
           <Card className="p-4">
-            <TrendBars trend={trend} today={date} reference={referenceFor(tab, goals)} />
+            <TrendBars
+              trend={trend}
+              today={date}
+              scaleMax={scaleMaxFor(tab, goals)}
+              goal={tab === "sleep" ? goals.target_sleep_hours : null}
+            />
             <p className="mt-3 text-xs text-muted-foreground">
               合计 {Math.round(trend.total)} {trend.unit}
               {trend.other_units.map((o) => ` · 另有 ${Math.round(o.total)} ${o.unit}`).join("")}

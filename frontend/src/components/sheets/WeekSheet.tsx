@@ -7,7 +7,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import type { Category, Goals, Overview } from "../../api";
-import { ICONS, TABS, referenceFor } from "../../constants";
+import { ICONS, TABS, scaleMaxFor } from "../../constants";
 import { MiniBars } from "../charts";
 
 export function WeekSheet({
@@ -50,7 +50,7 @@ export function WeekSheet({
                     <MiniBars
                       days={data.days}
                       today={today}
-                      reference={referenceFor(t.key, goals)}
+                      scaleMax={scaleMaxFor(t.key, goals)}
                       unit={data.unit}
                     />
                     <span className="w-24 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
