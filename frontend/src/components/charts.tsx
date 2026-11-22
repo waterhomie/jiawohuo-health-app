@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { Trend, TrendDay } from "../api";
+import type { Category, Trend, TrendDay } from "../api";
 import { barHeightPercent, exceedsScale, goalLinePercent } from "@/lib/chartScale";
 import { cn } from "@/lib/utils";
 
@@ -30,25 +30,39 @@ export function MiniBars({
   today,
   scaleMax,
   unit,
+  category,
+  activeKey,
+  selectedKey,
+  onSelectedKeyChange,
+  onHoveredKeyChange,
 }: {
   days: TrendDay[];
   today: string;
   scaleMax: number;
   unit: string;
+  category: Category;
+  activeKey: string | null;
+  selectedKey: string | null;
+  onSelectedKeyChange: (key: string | null) => void;
+  onHoveredKeyChange: (key: string | null) => void;
 }) {
-  const [selected, setSelected] = useState<string | null>(null);
-
   return (
     <div className="flex h-6 flex-1 items-stretch gap-0.5">
       {days.map((d, index) => {
-        const active = selected === d.date;
+        const key = `${category}:${d.date}`;
+        const selected = selectedKey === key;
+        const active = activeKey === key;
         return (
-          <div key={d.date} className="group relative flex min-w-0 flex-1">
+          <div key={d.date} className="relative flex min-w-0 flex-1">
             <button
               type="button"
               aria-label={`${d.date}：${dayValue(d, unit, scaleMax)}${d.date === today ? "（今天）" : ""}`}
-              aria-pressed={active}
-              onClick={() => setSelected(active ? null : d.date)}
+              aria-pressed={selected}
+              onPointerEnter={() => onHoveredKeyChange(key)}
+              onPointerLeave={() => onHoveredKeyChange(null)}
+              onFocus={() => onHoveredKeyChange(key)}
+              onBlur={() => onHoveredKeyChange(null)}
+              onClick={() => onSelectedKeyChange(selected ? null : key)}
               className={cn(
                 "relative flex-1 overflow-hidden rounded-sm p-0",
                 d.date === today ? "bg-primary/10 ring-1 ring-inset ring-primary/40" : "bg-muted/60",
@@ -65,7 +79,7 @@ export function MiniBars({
             <span
               role="tooltip"
               aria-hidden="true"
-              className={cn(tooltipStyle, tooltipPosition(index, days.length), active ? "block" : "hidden group-hover:block group-focus-within:block")}
+              className={cn(tooltipStyle, tooltipPosition(index, days.length), active ? "block" : "hidden")}
             >
               {tooltipValue(d, scaleMax)}
             </span>

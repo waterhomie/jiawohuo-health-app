@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { activeTooltipKey } from "@/lib/chartInteraction";
 import { Card } from "@/components/ui/card";
 import {
   Sheet,
@@ -23,13 +25,25 @@ export function WeekSheet({
   goals: Goals;
   today: string;
 }) {
+  const [selectedBar, setSelectedBar] = useState<string | null>(null);
+  const [hoveredBar, setHoveredBar] = useState<string | null>(null);
+  const activeBar = activeTooltipKey(selectedBar, hoveredBar);
+
+  function handleOpenChange(next: boolean) {
+    if (!next) {
+      setSelectedBar(null);
+      setHoveredBar(null);
+    }
+    onOpenChange(next);
+  }
+
   const hasGoals =
     goals.target_weight_kg != null ||
     goals.target_sleep_hours != null ||
     goals.target_exercise_minutes != null;
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
+    <Sheet open={open} onOpenChange={handleOpenChange}>
       <SheetContent side="bottom" className="mx-auto max-w-[430px] rounded-t-2xl px-4 pb-8">
         <SheetHeader className="px-0">
           <SheetTitle>本周概览</SheetTitle>
@@ -52,6 +66,11 @@ export function WeekSheet({
                       today={today}
                       scaleMax={scaleMaxFor(t.key, goals)}
                       unit={data.unit}
+                      category={t.key}
+                      activeKey={activeBar}
+                      selectedKey={selectedBar}
+                      onSelectedKeyChange={setSelectedBar}
+                      onHoveredKeyChange={setHoveredBar}
                     />
                     <span className="w-24 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
                       {data.recorded_days > 0 ? `${Math.round(data.total)} ${data.unit}` : "无记录"}

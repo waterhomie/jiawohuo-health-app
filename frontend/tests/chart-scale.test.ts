@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { activeTooltipKey } from "../src/lib/chartInteraction.ts";
 import { barHeightPercent, exceedsScale, goalLinePercent, scaleMaxFor, SLEEP_CHART_MAX_HOURS } from "../src/lib/chartScale.ts";
 
 const emptyGoals = {
@@ -7,6 +8,12 @@ const emptyGoals = {
   target_sleep_hours: null,
   target_exercise_minutes: null,
 };
+
+test("weekly overview keeps exactly one tooltip active across categories", () => {
+  assert.equal(activeTooltipKey("sleep:2026-11-22", "diet:2026-11-21"), "sleep:2026-11-22");
+  assert.equal(activeTooltipKey(null, "exercise:2026-11-20"), "exercise:2026-11-20");
+  assert.equal(activeTooltipKey(null, null), null);
+});
 
 test("sleep scale is stable and independent of the personal target", () => {
   assert.equal(scaleMaxFor("sleep", { ...emptyGoals, target_sleep_hours: 7 }), SLEEP_CHART_MAX_HOURS);
