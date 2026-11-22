@@ -110,17 +110,34 @@ class AppleHealthParserTests(unittest.TestCase):
         self.assertEqual(sleep["start_at"], "2026-11-19T23:00:00")
         self.assertEqual(parsed["ignored"]["HKQuantityTypeIdentifierHeartRate"], 1)
 
-    def test_zip_security_and_size_limits(self):
+    def test_bounded_apple_internal_doctype_is_accepted_for_xml_and_zip(self):
+        dtd_xml = (b"<!DOCTYPE HealthData [\n<!ELEMENT HealthData ANY>\n"
+                   b"<!ELEMENT Record EMPTY>\n<!ATTLIST Record type CDATA #IMPLIED>\n]>\n"
+                   + self.XML.split(b"?>", 1)[-1])
+        self.assertEqual(len(apple_health.parse(dtd_xml, "health.xml")["rows"]), 4)
         archive = BytesIO()
         with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zipped:
-            zipped.writestr("apple_health_export/export.xml", self.XML)
+            zipped.writestr("apple_health_export/export.xml", dtd_xml)
         self.assertEqual(len(apple_health.parse(archive.getvalue(), "health.zip")["rows"]), 4)
-        for dangerous in (
+
+    def test_rejects_entities_external_or_malformed_oversized_doctypes(self):
+        dangerous = (
             b"<!DOCTYPE HealthData [<!ENTITY x 'bad'>]><HealthData/>",
-            b"<NotHealthData/>",
-        ):
-            with self.subTest(dangerous=dangerous[:20]), self.assertRaises(apple_health.AppleHealthError):
-                apple_health.parse(dangerous, "bad.xml")
+            b"<!DOCTYPE HealthData [<!ENTITY % x SYSTEM 'file:///etc/passwd'>]><HealthData/>",
+            b"<!DOCTYPE HealthData SYSTEM 'https://example.invalid/health.dtd'><HealthData/>",
+            b"<!DOCTYPE HealthData [<!ELEMENT HealthData ANY><!NOTATION x SYSTEM 'x'>]><HealthData/>",
+            b"<!DOCTYPE HealthData [<!ELEMENT HealthData ANY><HealthData/>",
+        )
+        for xml in dangerous:
+            with self.subTest(xml=xml[:32]), self.assertRaises(apple_health.AppleHealthError):
+                apple_health.parse(xml, "bad.xml")
+        oversized = b"<!DOCTYPE HealthData [" + b" " * apple_health.MAX_APPLE_DOCTYPE + b"]><HealthData/>"
+        with self.assertRaises(apple_health.AppleHealthError):
+            apple_health.parse(oversized, "large-dtd.xml")
+
+    def test_rejects_wrong_root_and_preserves_upload_limit(self):
+        with self.assertRaises(apple_health.AppleHealthError):
+            apple_health.parse(b"<NotHealthData/>", "bad.xml")
         with patch.object(apple_health, "UPLOAD_LIMIT", 4):
             with self.assertRaisesRegex(apple_health.AppleHealthError, "50 MB"):
                 apple_health.parse(b"12345", "too-big.xml")
