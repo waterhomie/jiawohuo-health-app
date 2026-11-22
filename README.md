@@ -68,3 +68,9 @@ npm run build
 - 合并策略为 Squash merge，合并后删除分支。
 - PR 必须通过 CI；邀请到团队 reviewer 后启用至少一人审批。
 - 详见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+## 后续计划：原生健康数据试用（暂缓）
+
+当前课程演示继续使用 Web App 与 Apple Health XML/ZIP 导入；暂不启动原生应用开发。未来若进入设备试用阶段，优先评估用 Capacitor 包装现有 React/Vite 前端，并通过原生桥接分别接入 iOS HealthKit 与 Android Health Connect。只申请用户明确选择的数据类型权限，并在设备本地验证读取、授权撤回和无数据情形；仅用于本地试用，不上架 App Store 或 Google Play。
+
+目前只有 iPhone 与 Windows 电脑：iPhone 上的 HealthKit 原生构建和调试需要可用的 macOS/Xcode 环境及 Apple HealthKit 开发者能力；Windows 可用于后续 Android 开发调试，但还需要 Android 设备。满足设备与开发环境条件后再评估具体插件和权限范围。

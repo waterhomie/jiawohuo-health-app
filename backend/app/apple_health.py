@@ -10,7 +10,11 @@ UPLOAD_LIMIT = 50 * 1024 * 1024
 XML_LIMIT = 200 * 1024 * 1024
 MAX_ZIP_MEMBERS = 256
 MAX_RECORDS = 1_000_000
-XML_FORBIDDEN = re.compile(br"<!\s*(?:DOCTYPE|ENTITY)", re.IGNORECASE)
+DOCTYPE_START = re.compile(br"<!\s*DOCTYPE\b", re.IGNORECASE)
+ENTITY_DECL = re.compile(br"<!\s*ENTITY\b", re.IGNORECASE)
+EXTERNAL_ID = re.compile(br"\b(?:SYSTEM|PUBLIC)\b", re.IGNORECASE)
+DTD_DECLARATION = re.compile(br"<!\s*(ELEMENT|ATTLIST)\b[^>]*>", re.IGNORECASE | re.DOTALL)
+MAX_APPLE_DOCTYPE = 64 * 1024
 SLEEP_ASLEEP = {
     "HKCategoryValueSleepAnalysisAsleep",
     "HKCategoryValueSleepAnalysisAsleepCore",
@@ -58,9 +62,61 @@ def _xml_from_upload(data: bytes, filename: str) -> bytes:
         raise AppleHealthError("请选择 .xml 或 .zip 文件")
     if len(xml) > XML_LIMIT:
         raise AppleHealthError("XML 文件超过 200 MB 处理上限")
-    if XML_FORBIDDEN.search(xml):
-        raise AppleHealthError("不接受包含 DTD 或实体声明的 XML")
-    return xml
+    return _strip_apple_doctype(xml)
+
+
+def _strip_apple_doctype(xml: bytes) -> bytes:
+    """Strip only a bounded, internal Apple HealthData DTD; never pass it to Expat."""
+    starts = list(DOCTYPE_START.finditer(xml))
+    if not starts:
+        if ENTITY_DECL.search(xml):
+            raise AppleHealthError("不接受包含实体声明的 XML")
+        return xml
+    if len(starts) != 1:
+        raise AppleHealthError("XML 中的 DTD 声明无效")
+    start = starts[0].start()
+    quote = None
+    subset_open = -1
+    end = -1
+    for index in range(start, min(len(xml), start + MAX_APPLE_DOCTYPE + 1)):
+        byte = xml[index]
+        if quote:
+            if byte == quote:
+                quote = None
+            continue
+        if byte in (ord('"'), ord("'")):
+            quote = byte
+        elif byte == ord("[") and subset_open < 0:
+            subset_open = index
+        elif byte == ord("]") and subset_open >= 0:
+            # A close bracket is valid only when followed by the DOCTYPE terminator.
+            close = index + 1
+            while close < len(xml) and xml[close] in (32, 9, 13, 10):
+                close += 1
+            if close < len(xml) and xml[close] == ord(">"):
+                end = close + 1
+                break
+        elif byte == ord(">") and subset_open < 0:
+            end = index + 1
+            break
+    if end < 0 or end - start > MAX_APPLE_DOCTYPE or quote:
+        raise AppleHealthError("Apple Health DTD 格式无效或超过 64 KB 上限")
+    declaration = xml[start:end]
+    header = declaration[:declaration.find(b"[") if b"[" in declaration else len(declaration)]
+    if not re.fullmatch(br"<!\s*DOCTYPE\s+HealthData\s*", header, re.IGNORECASE):
+        raise AppleHealthError("仅支持 Apple HealthData 内部 DTD")
+    if b"[" not in declaration:
+        raise AppleHealthError("不接受外部或无内部子集的 DTD")
+    subset = declaration[declaration.find(b"[") + 1:declaration.rfind(b"]")]
+    if ENTITY_DECL.search(subset) or EXTERNAL_ID.search(header) or EXTERNAL_ID.search(subset) or b"%" in subset:
+        raise AppleHealthError("不接受实体声明或外部 DTD 引用")
+    # Apple emits element and attribute-list declarations. Everything else is
+    # rejected; declarations are discarded, not interpreted by an XML parser.
+    remaining = DTD_DECLARATION.sub(b"", subset)
+    remaining = re.sub(br"<!--[\s\S]*?-->", b"", remaining)
+    if b"<!" in remaining or remaining.strip():
+        raise AppleHealthError("Apple Health DTD 含有不支持的声明")
+    return xml[:start] + xml[end:]
 
 
 def _time(value: str) -> datetime:
