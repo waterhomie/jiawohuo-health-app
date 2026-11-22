@@ -4,7 +4,9 @@ import { RecordItem } from "@/components/RecordItem";
 import type { Category, Goals, HealthRecord, Overview } from "@/api";
 import { ICONS, TABS, scaleMaxFor } from "@/constants";
 import type { OverviewPeriod } from "@/lib/overviewPeriod";
-import { weightPeriodSummary } from "@/lib/overviewPeriod";
+import { weightPeriodSummary, overviewDateWindow } from "@/lib/overviewPeriod";
+import { weightTrendDays } from "@/lib/weightTrend";
+import { WeightLineChart } from "@/components/WeightLineChart";
 import { MiniBars } from "@/components/charts";
 
 export function OverviewPanel({
@@ -35,6 +37,7 @@ export function OverviewPanel({
   const firstWeight = weightSummary.first;
   const lastWeight = weightSummary.last;
   const weightChange = weightSummary.change;
+  const weightDays = weightTrendDays(weights, overviewDateWindow(selectedDate, period));
   const periodLabel = period === "week" ? "本周概览" : "本月概览";
 
   return (
@@ -121,6 +124,7 @@ export function OverviewPanel({
                   <p className="text-xs text-muted-foreground">{lastWeight?.occurred_at.slice(0, 10)}</p>
                 </div>
               </div>
+              <WeightLineChart days={weightDays} />
               {weightChange == null ? (
                 <p className="border-t pt-3 text-xs text-muted-foreground">本周期只有一条测量记录，暂不能计算变化。</p>
               ) : (

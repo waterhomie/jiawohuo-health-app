@@ -14,7 +14,7 @@ test("week period starts Monday and includes the selected day", () => {
   });
 });
 
-test("weight period summary compares earliest and latest valid readings only", () => {
+test("weight period summary compares first and last days and skips null readings", () => {
   assert.deepEqual(weightPeriodSummary([]), { first: null, last: null, change: null });
   const single = { occurred_at: "2026-11-20T07:00:00", value: 68.4 };
   assert.deepEqual(weightPeriodSummary([single]), { first: single, last: single, change: null });
@@ -26,6 +26,30 @@ test("weight period summary compares earliest and latest valid readings only", (
   assert.equal(summary.first?.value, 68.5);
   assert.equal(summary.last?.value, 67.9);
   assert.ok(Math.abs((summary.change ?? 0) + 0.6) < 1e-9);
+});
+
+test("weight period summary compares the latest valid reading from each day", () => {
+  assert.deepEqual(weightPeriodSummary([]), { first: null, last: null, change: null });
+  const readings = [
+    { occurred_at: "2026-11-22T06:44:00", value: 64.9 },
+    { occurred_at: "2026-11-16T06:36:00", value: 65.5 },
+    { occurred_at: "2026-11-16T06:44:00", value: 65.3 },
+    { occurred_at: "2026-11-20T07:00:00", value: null },
+  ];
+  const summary = weightPeriodSummary(readings);
+  assert.equal(summary.first?.occurred_at, "2026-11-16T06:44:00");
+  assert.equal(summary.last?.occurred_at, "2026-11-22T06:44:00");
+  assert.ok(Math.abs((summary.change ?? 0) + 0.4) < 1e-9);
+});
+
+test("single-day weight period summary does not claim a trend", () => {
+  const oneDay = weightPeriodSummary([
+    { occurred_at: "2026-11-20T07:00:00", value: 68.4 },
+    { occurred_at: "2026-11-20T08:00:00", value: 68.2 },
+  ]);
+  assert.equal(oneDay.first?.value, 68.2);
+  assert.equal(oneDay.last?.value, 68.2);
+  assert.equal(oneDay.change, null);
 });
 
 test("month period runs from day one through selected date", () => {

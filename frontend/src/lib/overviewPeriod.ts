@@ -17,10 +17,16 @@ export type WeightPeriodSummary = {
 };
 
 export function weightPeriodSummary(readings: WeightReading[]): WeightPeriodSummary {
-  const ordered = readings
-    .filter((reading): reading is WeightReading & { value: number } => reading.value != null)
-    .slice()
-    .sort((a, b) => a.occurred_at.localeCompare(b.occurred_at));
+  const latestByDay = new Map<string, WeightReading & { value: number }>();
+  for (const reading of readings) {
+    if (reading.value == null || !Number.isFinite(reading.value)) continue;
+    const day = reading.occurred_at.slice(0, 10);
+    const existing = latestByDay.get(day);
+    if (!existing || reading.occurred_at > existing.occurred_at) {
+      latestByDay.set(day, reading as WeightReading & { value: number });
+    }
+  }
+  const ordered = [...latestByDay.values()].sort((a, b) => a.occurred_at.localeCompare(b.occurred_at));
   const first = ordered[0] ?? null;
   const last = ordered.at(-1) ?? null;
   return {

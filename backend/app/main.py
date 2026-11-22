@@ -254,19 +254,24 @@ def trends(
     category: Category,
     days: int = Query(default=7, ge=1, le=90),
     end: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    unit: str | None = Query(default=None, min_length=1, max_length=20),
 ) -> dict:
     end_date = Date.fromisoformat(end) if end else Date.today()
     start = (end_date - timedelta(days=days - 1)).isoformat()
+    sql = (
+        "SELECT * FROM records WHERE category = ? AND substr(occurred_at, 1, 10) >= ?"
+        " AND substr(occurred_at, 1, 10) <= ?"
+    )
+    params = [category, start, end_date.isoformat()]
+    if unit is not None:
+        sql += " AND unit = ?"
+        params.append(unit)
     with db.connect() as conn:
-        rows = conn.execute(
-            "SELECT * FROM records WHERE category = ? AND substr(occurred_at, 1, 10) >= ?"
-            " AND substr(occurred_at, 1, 10) <= ?",
-            (category, start, end_date.isoformat()),
-        ).fetchall()
+        rows = conn.execute(sql, params).fetchall()
     records = [_record_model(r) for r in rows]
     if category == "diet":
         records = [r for r in records if r.kind != "weight"]
-    result = {"category": category, **stats.trend(records, days, end_date, stats.UNIT[category])}
+    result = {"category": category, **stats.trend(records, days, end_date, unit or stats.UNIT[category])}
     if category == "sleep":
         result["rhythm"] = stats.sleep_rhythm(records)
     return result

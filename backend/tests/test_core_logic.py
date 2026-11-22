@@ -346,6 +346,38 @@ class ImportEndpointTests(unittest.TestCase):
 
 
 class WeightRecordTests(unittest.TestCase):
+    def test_steps_trend_filters_to_steps_and_keeps_empty_days(self):
+        with TemporaryDirectory() as temp_dir:
+            with patch.object(db, "DB_PATH", Path(temp_dir) / "steps.sqlite"):
+                with TestClient(main.app) as client:
+                    def create(occurred_at, value, unit, kind):
+                        return client.post("/api/records", json={
+                            "category": "exercise",
+                            "occurred_at": occurred_at,
+                            "value": value,
+                            "unit": unit,
+                            "kind": kind,
+                        })
+
+                    create("2026-11-19T08:00:00", 1200, "步", "steps")
+                    create("2026-11-19T09:00:00", 300, "步", "steps")
+                    create("2026-11-20T09:00:00", 45, "分钟", "run")
+                    create("2026-11-22T08:00:00", 2400, "步", "steps")
+
+                    steps = client.get("/api/trends?category=exercise&days=4&end=2026-11-22&unit=%E6%AD%A5").json()
+                    self.assertEqual(steps["unit"], "步")
+                    self.assertEqual(steps["total"], 3900)
+                    self.assertEqual([day["date"] for day in steps["days"]], [
+                        "2026-11-19", "2026-11-20", "2026-11-21", "2026-11-22",
+                    ])
+                    self.assertEqual([day["total"] for day in steps["days"]], [1500, 0, 0, 2400])
+                    self.assertEqual(steps["missing"], ["2026-11-20", "2026-11-21"])
+
+                    regular = client.get("/api/trends?category=exercise&days=4&end=2026-11-22").json()
+                    self.assertEqual(regular["unit"], "分钟")
+                    self.assertEqual(regular["days"][1]["total"], 45)
+                    self.assertEqual(regular["other_units"], [{"unit": "步", "total": 3900.0}])
+
     def test_weight_validation_history_edit_and_food_aggregates(self):
         with TemporaryDirectory() as temp_dir:
             isolated_db = Path(temp_dir) / "weight.sqlite"
