@@ -1,5 +1,6 @@
 import { Activity, Moon, Utensils } from "lucide-react";
-import type { Category, Goals } from "./api";
+import type { Category } from "./api";
+export { scaleMaxFor } from "./lib/chartScale";
 
 export const TABS: { key: Category; label: string; unit: string; hint: string }[] = [
   { key: "diet", label: "饮食", unit: "kcal", hint: "食堂午饭：米饭 + 鸡腿" },
@@ -20,12 +21,3 @@ export const KIND_LABEL: Record<string, string> = {
   walk: "步行",
   other: "其他",
 };
-
-// 柱高按固定参考值折算，而不是按本周最大值，否则只有一天有数据时那根柱子会顶格。
-const BASE_REFERENCE: Record<Category, number> = { diet: 2000, exercise: 60, sleep: 8 };
-
-export function referenceFor(cat: Category, goals: Goals): number {
-  if (cat === "sleep" && goals.target_sleep_hours) return goals.target_sleep_hours;
-  if (cat === "exercise" && goals.target_exercise_minutes) return goals.target_exercise_minutes;
-  return BASE_REFERENCE[cat];
-}

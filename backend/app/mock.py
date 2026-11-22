@@ -1,7 +1,6 @@
-"""阶段 1 的假模型：依据从真实记录算，建议是写死的。
+"""规则解读与可追溯的食物估算。"""
 
-接真模型时只替换 build() 内部，接口形状不变。
-"""
+import re
 
 from app.schemas import Category, Goals, Record
 
@@ -41,7 +40,6 @@ def build(category: Category, records: list[Record], goals: Goals | None = None)
         "sleep": "记录入睡和醒来时间，积累几天后再回顾作息变化。",
     }[category]
 
-    # 有目标时把目标写进建议，让建议看得出"结合了个人目标"
     if goals:
         goal = {
             "exercise": (goals.target_exercise_minutes, "分钟"),
@@ -57,27 +55,109 @@ def build(category: Category, records: list[Record], goals: Goals | None = None)
     return {"text": text, "basis": basis, "suggestion": suggestion, "mock": True}
 
 
-# 阶段 1 的食物估算表：粗略值，按常见一份计。接模型后替换这段。
-FOODS: list[tuple[str, int]] = [
-    ("米饭", 230), ("炒饭", 550), ("面条", 280), ("馒头", 220), ("包子", 200),
-    ("粥", 100), ("饺子", 300), ("鸡腿", 200), ("牛肉", 250), ("鱼", 200),
-    ("鸡蛋", 70), ("牛奶", 130), ("酸奶", 100), ("豆浆", 80), ("青菜", 50),
-    ("沙拉", 150), ("汉堡", 500), ("薯条", 320), ("可乐", 140), ("咖啡", 5),
-    ("苹果", 90), ("香蕉", 100), ("面包", 250), ("蛋糕", 350), ("坚果", 180),
-    ("麻辣烫", 600), ("火锅", 800),
+NUTRITION_SOURCE = {
+    "name": "中国营养学会/中国疾控中心食物营养成分查询平台",
+    "overview_url": "https://www.chinanutri.cn/yyzyxxpt/sjzx/swcfsjk/201911/t20191128_207183.html",
+}
+FOODS = [
+    {
+        "name": "蒸米饭",
+        "aliases": ("蒸米饭", "米饭"),
+        "kcal_per_100g": 118,
+        "portion_g": 150,
+        "edible_fraction": 1.0,
+        "url": "https://nlc.chinanutri.cn/fq/foodinfo/287.html",
+        "assumption": "默认一碗熟米饭 150 g；实际份量可按记录调整。",
+    },
+    {
+        "name": "鸡腿",
+        "aliases": ("鸡腿",),
+        "kcal_per_100g": 180,
+        "portion_g": 150,
+        "edible_fraction": 0.69,
+        "url": "https://nlc.chinanutri.cn/fq/foodinfo/882.html",
+        "assumption": "默认带骨鸡腿 150 g，按条目可食部 69% 计算；来源未说明烹调状态，实际热量会受做法影响。",
+    },
 ]
+UNSUPPORTED_FOODS = (
+    "炒饭", "面条", "馒头", "包子", "粥", "饺子", "牛肉", "鱼", "鸡蛋", "牛奶",
+    "酸奶", "豆浆", "青菜", "沙拉", "汉堡", "薯条", "可乐", "咖啡", "苹果", "香蕉",
+    "面包", "蛋糕", "坚果", "麻辣烫", "火锅", "盖饭", "鸡腿饭", "套餐", "便当",
+)
+CONTEXT_WORDS = ("食堂", "早餐", "午餐", "午饭", "晚餐", "晚饭", "加餐", "今天", "记录", "吃了")
+
+
+def _portion_grams(text: str, aliases: tuple[str, ...], default: float) -> float:
+    for alias in aliases:
+        escaped = re.escape(alias)
+        match = re.search(rf"{escaped}\s*(\d+(?:\.\d+)?)\s*(?:g|克)", text, re.IGNORECASE)
+        if match:
+            return float(match.group(1))
+        match = re.search(rf"(\d+(?:\.\d+)?)\s*(?:g|克)\s*{escaped}", text, re.IGNORECASE)
+        if match:
+            return float(match.group(1))
+    return default
 
 
 def estimate(text: str) -> dict:
-    """按关键词粗估一份热量。认不出时返回空值，让用户自己填。"""
-    matched: list[str] = []
-    total = 0
-    for name, kcal in FOODS:
-        if name in text:
-            matched.append(f"{name} 约 {kcal} kcal")
-            total += kcal
+    """Estimate only listed foods; unsupported or ambiguous text gets no calorie number."""
+    normalized = text.strip()
+    no_estimate = {
+        "value": None,
+        "matched": [],
+        "estimate_basis": {
+            "status": "unsupported",
+            "message": "目前只支持有来源的蒸米饭和鸡腿单项估算；复合菜或其他食物不提供猜测值。",
+            "source_name": NUTRITION_SOURCE["name"],
+            "source_url": NUTRITION_SOURCE["overview_url"],
+        },
+        "mock": False,
+    }
+    if not normalized or any(food in normalized for food in UNSUPPORTED_FOODS):
+        return no_estimate
+
+    found = [food for food in FOODS if any(alias in normalized for alias in food["aliases"])]
+    residue = normalized
+    for food in sorted(FOODS, key=lambda item: max(map(len, item["aliases"])), reverse=True):
+        for alias in food["aliases"]:
+            residue = residue.replace(alias, "")
+    for word in CONTEXT_WORDS:
+        residue = residue.replace(word, "")
+    residue = re.sub(r"\d+(?:\.\d+)?\s*(?:g|克|份)?", "", residue, flags=re.IGNORECASE)
+    residue = re.sub(r"[\s+、,，:：;；×xX*()（）]", "", residue)
+    if not found or residue:
+        no_estimate["estimate_basis"]["message"] = "未能把整条说明可靠地拆分为已收录的单项食物，因此不生成热量数值。"
+        return no_estimate
+
+    items = []
+    matched = []
+    total = 0.0
+    for food in found:
+        portion_g = _portion_grams(normalized, food["aliases"], food["portion_g"])
+        edible_g = portion_g * food["edible_fraction"]
+        energy = food["kcal_per_100g"] * edible_g / 100
+        total += energy
+        items.append({
+            "name": food["name"],
+            "portion_g": portion_g,
+            "edible_fraction": food["edible_fraction"],
+            "edible_g": round(edible_g, 1),
+            "kcal_per_100g": food["kcal_per_100g"],
+            "energy_kcal": round(energy, 1),
+            "assumption": food["assumption"],
+            "source_url": food["url"],
+        })
+        matched.append(f"{food['name']}：{portion_g:g} g，约 {round(energy)} kcal")
+
     return {
-        "value": float(total) if matched else None,
+        "value": float(round(total / 10) * 10),
         "matched": matched,
-        "mock": True,
+        "estimate_basis": {
+            "status": "estimated",
+            "method": "食物成分表每 100 g 能量 × 可食重量；总值按约 10 kcal 取整。",
+            "source_name": NUTRITION_SOURCE["name"],
+            "source_url": NUTRITION_SOURCE["overview_url"],
+            "items": items,
+        },
+        "mock": False,
     }

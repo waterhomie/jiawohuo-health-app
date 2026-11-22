@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Card } from "@/components/ui/card";
 import {
   Sheet,
@@ -7,7 +8,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import type { Category, Goals, Overview } from "../../api";
-import { ICONS, TABS, referenceFor } from "../../constants";
+import { ICONS, TABS, scaleMaxFor } from "../../constants";
 import { MiniBars } from "../charts";
 
 export function WeekSheet({
@@ -23,13 +24,22 @@ export function WeekSheet({
   goals: Goals;
   today: string;
 }) {
+  const [hoveredBar, setHoveredBar] = useState<string | null>(null);
+
+  function handleOpenChange(next: boolean) {
+    if (!next) {
+      setHoveredBar(null);
+    }
+    onOpenChange(next);
+  }
+
   const hasGoals =
     goals.target_weight_kg != null ||
     goals.target_sleep_hours != null ||
     goals.target_exercise_minutes != null;
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
+    <Sheet open={open} onOpenChange={handleOpenChange}>
       <SheetContent side="bottom" className="mx-auto max-w-[430px] rounded-t-2xl px-4 pb-8">
         <SheetHeader className="px-0">
           <SheetTitle>本周概览</SheetTitle>
@@ -50,8 +60,11 @@ export function WeekSheet({
                     <MiniBars
                       days={data.days}
                       today={today}
-                      reference={referenceFor(t.key, goals)}
+                      scaleMax={scaleMaxFor(t.key, goals, data.days.map((day) => day.total))}
                       unit={data.unit}
+                      category={t.key}
+                      activeKey={hoveredBar}
+                      onHoveredKeyChange={setHoveredBar}
                     />
                     <span className="w-24 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
                       {data.recorded_days > 0 ? `${Math.round(data.total)} ${data.unit}` : "无记录"}

@@ -2,8 +2,9 @@
 import unittest
 from datetime import date
 from io import BytesIO
+import os
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, gettempdir
 from unittest.mock import patch
 import zipfile
 
@@ -172,6 +173,60 @@ class AdviceTests(unittest.TestCase):
         self.assertEqual(result["suggestion"], "持续记录")
 
 
+class NutritionEstimateTests(unittest.TestCase):
+    def test_official_food_values_show_explicit_portion_assumptions_and_rounding(self):
+        result = mock.estimate("食堂午饭：米饭 + 鸡腿")
+        self.assertEqual(result["value"], 360)
+        self.assertEqual([item["name"] for item in result["estimate_basis"]["items"]], ["蒸米饭", "鸡腿"])
+        self.assertEqual(result["estimate_basis"]["items"][0]["energy_kcal"], 177.0)
+        self.assertEqual(result["estimate_basis"]["items"][1]["edible_g"], 103.5)
+        self.assertIn("烹调状态", result["estimate_basis"]["items"][1]["assumption"])
+        self.assertTrue(result["estimate_basis"]["items"][0]["source_url"].startswith("https://nlc.chinanutri.cn/"))
+
+    def test_custom_portion_is_used_but_unknown_and_composite_foods_are_not_guessed(self):
+        custom = mock.estimate("米饭200g")
+        self.assertEqual(custom["value"], 240)
+        for text in ("米饭加青菜", "麻辣烫", ""):
+            with self.subTest(text=text):
+                result = mock.estimate(text)
+                self.assertIsNone(result["value"])
+                self.assertEqual(result["estimate_basis"]["status"], "unsupported")
+
+    def test_estimate_basis_persists_exports_imports_and_clears_on_manual_edit(self):
+        with TemporaryDirectory() as temp_dir:
+            with patch.object(db, "DB_PATH", Path(temp_dir) / "nutrition.sqlite"):
+                with TestClient(main.app) as client:
+                    estimate = client.post("/api/estimate", json={"text": "米饭 + 鸡腿"}).json()
+                    created = client.post("/api/records", json={
+                        "category": "diet", "occurred_at": "2026-11-21T12:00:00",
+                        "value": estimate["value"], "unit": "kcal", "note": "米饭 + 鸡腿",
+                        "estimated": True, "estimate_basis": estimate["estimate_basis"],
+                    })
+                    self.assertEqual(created.status_code, 201, created.text)
+                    record_id = created.json()["id"]
+                    self.assertEqual(created.json()["estimate_basis"], estimate["estimate_basis"])
+                    csv_text = client.get("/api/export?format=csv").text
+                    self.assertIn("估算依据", csv_text)
+                    self.assertIn("nlc.chinanutri.cn", csv_text)
+                    edited = client.patch(f"/api/records/{record_id}", json={"value": 400})
+                    self.assertEqual(edited.json()["estimate_basis"], None)
+                    client.post("/api/reset", json={"confirmation": "清空全部数据"})
+
+                    # Recreate and verify that estimate metadata survives CSV import.
+                    recreated = client.post("/api/records", json={
+                        "category": "diet", "occurred_at": "2026-11-21T12:00:00",
+                        "value": estimate["value"], "unit": "kcal", "note": "米饭 + 鸡腿",
+                        "estimated": True, "estimate_basis": estimate["estimate_basis"],
+                    })
+                    self.assertEqual(recreated.status_code, 201)
+                    exported = client.get("/api/export?format=csv").text
+                    client.post("/api/reset", json={"confirmation": "清空全部数据"})
+                    imported = client.post("/api/import/commit", json={"text": exported}).json()
+                    self.assertEqual(imported["inserted"], 1, imported)
+                    restored = client.get("/api/records?category=diet&date=2026-11-21").json()[0]
+                    self.assertEqual(restored["estimate_basis"], estimate["estimate_basis"])
+
+
 class ImportEndpointTests(unittest.TestCase):
     def test_deduplication_distinguishes_units_and_skips_exact_reimports(self):
         csv_text = (
@@ -293,7 +348,12 @@ class WeightRecordTests(unittest.TestCase):
                     latest = create("diet", "2026-11-20T07:45:00", 68.8, "kg", "weight")
                     food = create("diet", "2026-11-20T12:00:00", 520, "kcal", note="午饭")
                     old = create("diet", "2026-11-01T07:30:00", 70, "kg", "weight")
-                    self.assertEqual([r.status_code for r in (early, latest, food, old)], [201] * 4)
+                    start_boundary = create("exercise", "2026-11-15T07:30:00", 30, "分钟", "run")
+                    end_boundary = create("exercise", "2026-11-21T07:30:00", 60, "分钟", "run")
+                    self.assertEqual(
+                        [r.status_code for r in (early, latest, food, old, start_boundary, end_boundary)],
+                        [201] * 6,
+                    )
 
                     self.assertEqual(
                         create("diet", "2026-11-21T07:30:00", 0, "kg", "weight").status_code,
@@ -316,6 +376,12 @@ class WeightRecordTests(unittest.TestCase):
                     overview = client.get("/api/overview?days=7&end=2026-11-21").json()
                     self.assertEqual(trend["total"], 520)
                     self.assertEqual(overview["categories"]["diet"]["total"], 520)
+                    exercise_window = overview["categories"]["exercise"]
+                    self.assertEqual(exercise_window["total"], 90)
+                    self.assertEqual(exercise_window["days"][0]["date"], "2026-11-15")
+                    self.assertEqual(exercise_window["days"][0]["total"], 30)
+                    self.assertEqual(exercise_window["days"][-1]["date"], "2026-11-21")
+                    self.assertEqual(exercise_window["days"][-1]["total"], 60)
 
                     record_id = latest.json()["id"]
                     self.assertEqual(client.patch(f"/api/records/{record_id}", json={"value": 0}).status_code, 422)
@@ -346,6 +412,64 @@ class WeightRecordTests(unittest.TestCase):
 
 
 class ResetAndModelEndpointTests(unittest.TestCase):
+    def test_model_config_uses_system_vault_redacts_key_and_supports_retain_replace_clear(self):
+        class FakeKeyring:
+            def __init__(self):
+                self.values = {}
+
+            def get_password(self, service, username):
+                return self.values.get((service, username))
+
+            def set_password(self, service, username, password):
+                self.values[(service, username)] = password
+
+            def delete_password(self, service, username):
+                self.values.pop((service, username), None)
+
+        fake_vault = FakeKeyring()
+        env_path = Path(gettempdir()) / "jiawohuo-model-test.env"
+        env_path.write_text("OTHER_SETTING=preserve\n", encoding="utf-8")
+        cleared_environment = {key: value for key, value in os.environ.items() if not key.startswith("LLM_")}
+        try:
+            with patch.object(llm, "ENV_PATH", env_path), patch.object(llm, "keyring", fake_vault), patch.dict(
+                os.environ, cleared_environment, clear=True
+            ), TestClient(main.app, client=("127.0.0.1", 32100)) as client:
+                payload = {
+                    "base_url": "https://provider.example/v1", "model": "test-model",
+                    "api_key": "synthetic-only-secret", "clear_api_key": False,
+                }
+                saved = client.put("/api/model/config", json=payload, headers={"Origin": "http://localhost:5173"})
+                self.assertEqual(saved.status_code, 200, saved.text)
+                self.assertTrue(saved.json()["api_key_set"])
+                self.assertNotIn("synthetic-only-secret", saved.text)
+                self.assertNotIn("synthetic-only-secret", env_path.read_text(encoding="utf-8"))
+                self.assertIn("OTHER_SETTING=preserve", env_path.read_text(encoding="utf-8"))
+
+                retained = client.put("/api/model/config", json={
+                    "base_url": "https://provider.example/v1", "model": "next-model", "clear_api_key": False,
+                })
+                self.assertEqual(retained.status_code, 200, retained.text)
+                self.assertTrue(retained.json()["api_key_set"])
+                self.assertEqual(fake_vault.get_password(llm.CREDENTIAL_SERVICE, llm.CREDENTIAL_NAME), "synthetic-only-secret")
+
+                cleared = client.put("/api/model/config", json={
+                    "base_url": "http://localhost:11434/v1", "model": "local-model", "clear_api_key": True,
+                })
+                self.assertFalse(cleared.json()["api_key_set"])
+                self.assertIsNone(fake_vault.get_password(llm.CREDENTIAL_SERVICE, llm.CREDENTIAL_NAME))
+        finally:
+            env_path.unlink(missing_ok=True)
+
+    def test_model_config_rejects_untrusted_origins_and_invalid_base_urls(self):
+        with TestClient(main.app, client=("127.0.0.1", 32100)) as client:
+            body = {"base_url": "https://provider.example/v1", "model": "test", "clear_api_key": False}
+            remote_origin = client.put("/api/model/config", json=body, headers={"Origin": "https://attacker.example"})
+            self.assertEqual(remote_origin.status_code, 403)
+            insecure_remote = client.put("/api/model/config", json={**body, "base_url": "http://provider.example/v1"})
+            self.assertEqual(insecure_remote.status_code, 422)
+            final_endpoint = client.put("/api/model/config", json={**body, "base_url": "https://provider.example/v1/chat/completions"})
+            self.assertEqual(final_endpoint.status_code, 422)
+
     def test_reset_requires_exact_phrase_and_clears_records_and_goals_transactionally(self):
         with TemporaryDirectory() as temp_dir:
             with patch.object(db, "DB_PATH", Path(temp_dir) / "reset.sqlite"):

@@ -50,7 +50,7 @@ def trend(records: list[Record], days: int, end: date, default_unit: str = "") -
 def to_csv(records: list[Record]) -> str:
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow(["日期时间", "类别", "数值", "单位", "来源", "是否估算", "类型", "开始时间", "结束时间", "说明"])
+    writer.writerow(["日期时间", "类别", "数值", "单位", "来源", "是否估算", "估算依据", "类型", "开始时间", "结束时间", "说明"])
     for r in records:
         writer.writerow([
             r.occurred_at,
@@ -59,6 +59,7 @@ def to_csv(records: list[Record]) -> str:
             r.unit or "",
             r.source,
             "是" if r.estimated else "否",
+            json.dumps(r.estimate_basis, ensure_ascii=False) if r.estimate_basis else "",
             r.kind or "",
             r.start_at or "",
             r.end_at or "",
@@ -72,7 +73,7 @@ def to_json(records: list[Record]) -> str:
 
 
 def to_markdown(records: list[Record]) -> str:
-    headers = ["日期时间", "类别", "数值", "单位", "来源", "估算", "类型", "开始时间", "结束时间", "说明"]
+    headers = ["日期时间", "类别", "数值", "单位", "来源", "估算", "估算依据", "类型", "开始时间", "结束时间", "说明"]
     lines = ["| " + " | ".join(headers) + " |", "|" + "|".join(["---"] * len(headers)) + "|"]
     for r in records:
         cells = [
@@ -82,6 +83,7 @@ def to_markdown(records: list[Record]) -> str:
             r.unit or "",
             r.source,
             "是" if r.estimated else "否",
+            json.dumps(r.estimate_basis, ensure_ascii=False) if r.estimate_basis else "",
             r.kind or "",
             r.start_at or "",
             r.end_at or "",

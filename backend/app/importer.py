@@ -2,6 +2,7 @@
 
 import csv
 import io
+import json
 import re
 from datetime import datetime
 
@@ -24,7 +25,7 @@ HEADER_ALIASES = {
     "类型": {"类型", "kind", "record_kind"},
     "开始时间": {"开始时间", "start_at", "start time"},
     "结束时间": {"结束时间", "end_at", "end time"},
-}
+    "估算依据": {"估算依据", "estimate_basis"},}
 TEMPLATE = """日期时间,类别,数值,单位,说明
 2026-11-15 08:10,运动,3200,步,早上去食堂
 2026-11-15 12:30,饮食,520,kcal,食堂午饭
@@ -124,6 +125,16 @@ def parse(text: str) -> dict:
             errors.append({"line": i, "reason": "开始时间或结束时间格式不正确"})
             continue
 
+        basis_text = (raw.get("估算依据") or "").strip()
+        try:
+            estimate_basis = json.loads(basis_text) if basis_text else None
+        except json.JSONDecodeError:
+            errors.append({"line": i, "reason": "估算依据不是有效 JSON"})
+            continue
+        if estimate_basis is not None and not isinstance(estimate_basis, dict):
+            errors.append({"line": i, "reason": "估算依据必须是 JSON 对象"})
+            continue
+
         rows.append({
             "category": category,
             "occurred_at": occurred,
@@ -131,6 +142,7 @@ def parse(text: str) -> dict:
             "unit": unit,
             "source": source,
             "estimated": estimated,
+            "estimate_basis": estimate_basis,
             "kind": kind,
             "start_at": start_at,
             "end_at": end_at,
