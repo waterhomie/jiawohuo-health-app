@@ -8,11 +8,21 @@ const BASE_SCALE_MAX: Record<Category, number> = {
   sleep: SLEEP_CHART_MAX_HOURS,
 };
 
-/** Keep sleep magnitude comparable across periods; personal targets are separate annotations. */
-export function scaleMaxFor(category: Category, goals: Goals): number {
-  if (category === "exercise" && goals.target_exercise_minutes != null) {
-    return goals.target_exercise_minutes;
+/** Round the observed maximum upward to a readable tick and leave headroom. */
+export function exerciseScaleMax(values: number[]): number {
+  const observed = Math.max(0, ...values.filter((value) => Number.isFinite(value)));
+  const target = Math.max(BASE_SCALE_MAX.exercise, observed * 1.2);
+  const magnitude = 10 ** Math.floor(Math.log10(Math.max(target, 1)));
+  for (const step of [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) {
+    const candidate = step * magnitude;
+    if (candidate >= target) return candidate;
   }
+  return magnitude * 10;
+}
+
+/** Sleep keeps a comparable fixed scale; exercise goals never cap recorded values. */
+export function scaleMaxFor(category: Category, _goals: Goals, values: number[] = []): number {
+  if (category === "exercise") return exerciseScaleMax(values);
   return BASE_SCALE_MAX[category];
 }
 
@@ -22,14 +32,6 @@ export function barHeightPercent(value: number, scaleMax: number, minimum = 0): 
     return 0;
   }
   return Math.min(100, Math.max(minimum, (value / scaleMax) * 100));
-}
-
-/** A goal line is only drawn when it lies inside the displayed domain. */
-export function goalLinePercent(goal: number | null, scaleMax: number): number | null {
-  if (goal == null || !Number.isFinite(goal) || goal <= 0 || scaleMax <= 0 || goal > scaleMax) {
-    return null;
-  }
-  return (goal / scaleMax) * 100;
 }
 
 export function exceedsScale(value: number, scaleMax: number): boolean {

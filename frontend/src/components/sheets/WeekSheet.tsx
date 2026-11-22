@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { activeTooltipKey } from "@/lib/chartInteraction";
 import { Card } from "@/components/ui/card";
 import {
   Sheet,
@@ -25,13 +24,10 @@ export function WeekSheet({
   goals: Goals;
   today: string;
 }) {
-  const [selectedBar, setSelectedBar] = useState<string | null>(null);
   const [hoveredBar, setHoveredBar] = useState<string | null>(null);
-  const activeBar = activeTooltipKey(selectedBar, hoveredBar);
 
   function handleOpenChange(next: boolean) {
     if (!next) {
-      setSelectedBar(null);
       setHoveredBar(null);
     }
     onOpenChange(next);
@@ -64,12 +60,10 @@ export function WeekSheet({
                     <MiniBars
                       days={data.days}
                       today={today}
-                      scaleMax={scaleMaxFor(t.key, goals)}
+                      scaleMax={scaleMaxFor(t.key, goals, data.days.map((day) => day.total))}
                       unit={data.unit}
                       category={t.key}
-                      activeKey={activeBar}
-                      selectedKey={selectedBar}
-                      onSelectedKeyChange={setSelectedBar}
+                      activeKey={hoveredBar}
                       onHoveredKeyChange={setHoveredBar}
                     />
                     <span className="w-24 shrink-0 text-right text-xs tabular-nums text-muted-foreground">

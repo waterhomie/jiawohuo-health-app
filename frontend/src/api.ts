@@ -1,5 +1,23 @@
 export type Category = "diet" | "exercise" | "sleep";
 
+export type EstimateBasis = {
+  status: "estimated" | "unsupported";
+  message?: string;
+  method?: string;
+  source_name?: string;
+  source_url?: string;
+  items?: {
+    name: string;
+    portion_g: number;
+    edible_fraction: number;
+    edible_g: number;
+    kcal_per_100g: number;
+    energy_kcal: number;
+    assumption: string;
+    source_url: string;
+  }[];
+};
+
 export type HealthRecord = {
   id: string;
   category: Category;
@@ -10,6 +28,7 @@ export type HealthRecord = {
   note: string;
   created_at: string;
   estimated: boolean;
+  estimate_basis: EstimateBasis | null;
   kind: string | null;
   start_at: string | null;
   end_at: string | null;
@@ -22,6 +41,7 @@ export type NewRecord = {
   unit: string | null;
   note: string;
   estimated?: boolean;
+  estimate_basis?: EstimateBasis | null;
   kind?: string | null;
   start_at?: string | null;
   end_at?: string | null;
@@ -48,6 +68,7 @@ export type Trend = {
 export type Estimate = {
   value: number | null;
   matched: string[];
+  estimate_basis: EstimateBasis | null;
   mock: boolean;
 };
 
@@ -161,6 +182,30 @@ export const resetAll = (confirmation: string) =>
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ confirmation }),
   }).then((r) => read<ResetResult>(r));
+
+export type ModelConfig = {
+  base_url: string;
+  model: string;
+  api_key_set: boolean;
+  environment_overrides: string[];
+};
+
+export type ModelConfigUpdate = {
+  base_url: string;
+  model: string;
+  api_key?: string;
+  clear_api_key?: boolean;
+};
+
+export const getModelConfig = () =>
+  fetch("/api/model/config").then((r) => read<ModelConfig>(r));
+
+export const saveModelConfig = (config: ModelConfigUpdate) =>
+  fetch("/api/model/config", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(config),
+  }).then((r) => read<ModelConfig>(r));
 
 export type ModelCheck = { status: "not_configured" | "connected" | "failed"; message: string };
 export const checkModelConnection = () =>

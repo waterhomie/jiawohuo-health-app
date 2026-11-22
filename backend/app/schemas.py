@@ -15,6 +15,7 @@ class RecordIn(BaseModel):
     source: Literal["manual", "import"] = "manual"
     note: str = ""
     estimated: bool = False
+    estimate_basis: dict | None = None
     kind: str | None = None
     start_at: str | None = None
     end_at: str | None = None
@@ -35,6 +36,7 @@ class Record(RecordIn):
 class RecordPatch(BaseModel):
     value: float | None = None
     estimated: bool = False
+    estimate_basis: dict | None = None
     note: str | None = None
     start_at: str | None = None
     end_at: str | None = None
@@ -47,6 +49,7 @@ class EstimateIn(BaseModel):
 class EstimateOut(BaseModel):
     value: float | None
     matched: list[str]
+    estimate_basis: dict | None = None
     mock: bool = True
 
 
@@ -88,6 +91,20 @@ class ResetIn(BaseModel):
 class ModelCheckOut(BaseModel):
     status: Literal["not_configured", "connected", "failed"]
     message: str
+
+
+class ModelConfigIn(BaseModel):
+    base_url: str = Field(min_length=8, max_length=500)
+    model: str = Field(min_length=1, max_length=200)
+    api_key: str | None = Field(default=None, max_length=2000)
+    clear_api_key: bool = False
+
+
+class ModelConfigOut(BaseModel):
+    base_url: str = ""
+    model: str = ""
+    api_key_set: bool = False
+    environment_overrides: list[str] = Field(default_factory=list)
 
 
 class Goals(BaseModel):

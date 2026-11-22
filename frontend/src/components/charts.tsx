@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Category, Trend, TrendDay } from "../api";
-import { barHeightPercent, exceedsScale, goalLinePercent } from "@/lib/chartScale";
+import { barHeightPercent, exceedsScale } from "@/lib/chartScale";
 import { cn } from "@/lib/utils";
 
 function dayValue(day: TrendDay, unit: string, scaleMax: number) {
@@ -32,8 +32,6 @@ export function MiniBars({
   unit,
   category,
   activeKey,
-  selectedKey,
-  onSelectedKeyChange,
   onHoveredKeyChange,
 }: {
   days: TrendDay[];
@@ -42,27 +40,27 @@ export function MiniBars({
   unit: string;
   category: Category;
   activeKey: string | null;
-  selectedKey: string | null;
-  onSelectedKeyChange: (key: string | null) => void;
   onHoveredKeyChange: (key: string | null) => void;
 }) {
   return (
     <div className="flex h-6 flex-1 items-stretch gap-0.5">
       {days.map((d, index) => {
         const key = `${category}:${d.date}`;
-        const selected = selectedKey === key;
         const active = activeKey === key;
         return (
           <div key={d.date} className="relative flex min-w-0 flex-1">
             <button
               type="button"
               aria-label={`${d.date}：${dayValue(d, unit, scaleMax)}${d.date === today ? "（今天）" : ""}`}
-              aria-pressed={selected}
               onPointerEnter={() => onHoveredKeyChange(key)}
               onPointerLeave={() => onHoveredKeyChange(null)}
-              onFocus={() => onHoveredKeyChange(key)}
+              onPointerUp={(event) => {
+                if (event.pointerType === "touch") onHoveredKeyChange(null);
+              }}
+              onFocus={(event) => {
+                if (event.currentTarget.matches(":focus-visible")) onHoveredKeyChange(key);
+              }}
               onBlur={() => onHoveredKeyChange(null)}
-              onClick={() => onSelectedKeyChange(selected ? null : key)}
               className={cn(
                 "relative flex-1 overflow-hidden rounded-sm p-0",
                 d.date === today ? "bg-primary/10 ring-1 ring-inset ring-primary/40" : "bg-muted/60",
@@ -90,34 +88,43 @@ export function MiniBars({
   );
 }
 
-/** 类别页里的大柱：从零基线按稳定刻度比较每日总量；睡眠目标独立显示为参考线。 */
+/** 类别页里的大柱：从零基线按稳定刻度比较每日总量。 */
 export function TrendBars({
   trend,
   today,
   scaleMax,
-  goal = null,
 }: {
   trend: Trend;
   today: string;
   scaleMax: number;
-  goal?: number | null;
 }) {
-  const [selected, setSelected] = useState<string | null>(null);
-  const goalPosition = goalLinePercent(goal, scaleMax);
+  const [hovered, setHovered] = useState<string | null>(null);
 
   return (
-    <div className="grid h-24 grid-rows-[minmax(0,1fr)_auto] gap-y-1">
+    <div className="space-y-2">
+      <div className="flex items-baseline justify-between">
+        <span className="text-xs text-muted-foreground">每日 {trend.unit} · 纵轴 0–{scaleMax} {trend.unit}</span>
+        <span className="text-xs tabular-nums text-muted-foreground">{trend.recorded_days}/{trend.days.length} 天有记录</span>
+      </div>
+      <div className="grid h-24 grid-rows-[minmax(0,1fr)_auto] gap-y-1">
       <div className="relative flex min-h-0 items-stretch gap-1.5">
         {trend.days.map((d, index) => {
-          const active = selected === d.date;
+          const active = hovered === d.date;
           const overScale = d.count > 0 && exceedsScale(d.total, scaleMax);
           return (
-            <div key={d.date} className="group relative min-w-0 flex-1">
+            <div key={d.date} className="relative min-w-0 flex-1">
               <button
                 type="button"
                 aria-label={`${d.date}：${dayValue(d, trend.unit, scaleMax)}${d.date === today ? "（今天）" : ""}`}
-                aria-pressed={active}
-                onClick={() => setSelected(active ? null : d.date)}
+                onPointerEnter={() => setHovered(d.date)}
+                onPointerLeave={() => setHovered(null)}
+                onPointerUp={(event) => {
+                  if (event.pointerType === "touch") setHovered(null);
+                }}
+                onFocus={(event) => {
+                  if (event.currentTarget.matches(":focus-visible")) setHovered(d.date);
+                }}
+                onBlur={() => setHovered(null)}
                 className={cn(
                   "relative h-full w-full overflow-hidden rounded-sm p-0",
                   d.date === today ? "bg-primary/10 ring-1 ring-inset ring-primary/40" : "bg-muted/60",
@@ -139,21 +146,13 @@ export function TrendBars({
               <span
                 role="tooltip"
                 aria-hidden="true"
-                className={cn(tooltipStyle, tooltipPosition(index, trend.days.length), active ? "block" : "hidden group-hover:block group-focus-within:block")}
+                className={cn(tooltipStyle, tooltipPosition(index, trend.days.length), active ? "block" : "hidden")}
               >
                 {tooltipValue(d, scaleMax)}
               </span>
             </div>
           );
         })}
-        {goalPosition != null && (
-          <span
-            aria-hidden="true"
-            data-chart-goal-line
-            className="pointer-events-none absolute inset-x-0 z-10 border-t-2 border-background"
-            style={{ bottom: `${goalPosition}%` }}
-          />
-        )}
       </div>
       <div className="flex gap-1.5">
         {trend.days.map((d) => (
@@ -168,6 +167,7 @@ export function TrendBars({
             {d.date.slice(8)}
           </span>
         ))}
+      </div>
       </div>
     </div>
   );

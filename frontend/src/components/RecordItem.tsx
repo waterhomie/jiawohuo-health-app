@@ -46,6 +46,27 @@ export function RecordItem({
           <span>来源：{record.source === "manual" ? "手动" : "导入"}</span>
         </p>
       </div>
+      {record.estimate_basis && (
+        <details className="mt-2 w-full min-w-0 basis-full text-xs text-muted-foreground">
+          <summary className="w-fit cursor-pointer">查看估算依据</summary>
+          <div className="mt-2 space-y-1">
+            {record.estimate_basis.message && <p>{record.estimate_basis.message}</p>}
+            {record.estimate_basis.method && <p>{record.estimate_basis.method}</p>}
+            {record.estimate_basis.items?.map((item) => (
+              <p key={`${item.name}-${item.portion_g}`}>
+                {item.name}：{item.portion_g} g × {item.edible_fraction === 1 ? "100%" : `${Math.round(item.edible_fraction * 100)}%`} 可食部 × {item.kcal_per_100g} kcal/100 g ≈ {Math.round(item.energy_kcal)} kcal。{item.assumption}{" "}
+                <a className="underline underline-offset-2" href={item.source_url} target="_blank" rel="noreferrer">数据来源</a>
+              </p>
+            ))}
+            {record.estimate_basis.source_name && (
+              <p>
+                来源：{record.estimate_basis.source_name}{" "}
+                {record.estimate_basis.source_url && <a className="underline underline-offset-2" href={record.estimate_basis.source_url} target="_blank" rel="noreferrer">平台说明</a>}
+              </p>
+            )}
+          </div>
+        </details>
+      )}
       <div className="flex shrink-0 gap-2">
         <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onEdit}>
           改

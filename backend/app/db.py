@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS records (
     note        TEXT NOT NULL DEFAULT '',
     created_at  TEXT NOT NULL,
     estimated   INTEGER NOT NULL DEFAULT 0,
+    estimate_basis TEXT,
     kind        TEXT,
     start_at    TEXT,
     end_at      TEXT
@@ -55,6 +56,7 @@ def init_db() -> None:
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(records)")}
         for column, ddl in (
             ("estimated", "INTEGER NOT NULL DEFAULT 0"),
+            ("estimate_basis", "TEXT"),
             ("kind", "TEXT"),
             ("start_at", "TEXT"),
             ("end_at", "TEXT"),
