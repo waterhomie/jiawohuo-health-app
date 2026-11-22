@@ -26,6 +26,18 @@ export function scaleMaxFor(category: Category, _goals: Goals, values: number[] 
   return BASE_SCALE_MAX[category];
 }
 
+/** Step totals use a separate, zero-based magnitude scale from exercise minutes. */
+export function stepScaleMax(values: number[]): number {
+  const observed = Math.max(0, ...values.filter((value) => Number.isFinite(value)));
+  const target = Math.max(1000, observed * 1.2);
+  const magnitude = 10 ** Math.floor(Math.log10(Math.max(target, 1)));
+  for (const step of [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) {
+    const candidate = step * magnitude;
+    if (candidate >= target) return candidate;
+  }
+  return magnitude * 10;
+}
+
 /** Bar percentage from a zero baseline; zero/missing values draw no fill. */
 export function barHeightPercent(value: number, scaleMax: number, minimum = 0): number {
   if (!Number.isFinite(value) || value <= 0 || !Number.isFinite(scaleMax) || scaleMax <= 0) {

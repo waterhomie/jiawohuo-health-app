@@ -5,6 +5,7 @@ import { AdviceCard } from "@/components/AdviceCard";
 import { RecordItem } from "@/components/RecordItem";
 import { TrendBars } from "@/components/charts";
 import { OverviewPanel } from "@/components/OverviewPanel";
+import { StepTrend } from "@/components/StepTrend";
 import { ExportSheet } from "@/components/sheets/ExportSheet";
 import { GoalsSheet } from "@/components/sheets/GoalsSheet";
 import { ImportSheet } from "@/components/sheets/ImportSheet";
@@ -47,6 +48,7 @@ export default function App() {
   const [records, setRecords] = useState<HealthRecord[]>([]);
   const [weightHistory, setWeightHistory] = useState<HealthRecord[]>([]);
   const [trend, setTrend] = useState<Trend | null>(null);
+  const [stepTrend, setStepTrend] = useState<Trend | null>(null);
   const [summary, setSummary] = useState<Overview | null>(null);
   const [result, setResult] = useState<Interpret | null>(null);
   const [goals, setGoals] = useState<Goals>({
@@ -84,13 +86,16 @@ export default function App() {
   async function load(category: Category, endDate = date) {
     setLoading(true);
     setError("");
+    setStepTrend(null);
     try {
-      const [list, trendData] = await Promise.all([
+      const [list, trendData, stepTrendData] = await Promise.all([
         listRecords(category, endDate),
         trends(category, 7, endDate),
+        category === "exercise" ? trends(category, 7, endDate, "步") : Promise.resolve(null),
       ]);
       setRecords(category === "diet" ? list.filter((record) => record.kind !== "weight") : list);
       setTrend(trendData);
+      setStepTrend(stepTrendData);
     } catch (e) {
       setError(`读取失败：${(e as Error).message}`);
     } finally {
@@ -322,6 +327,7 @@ export default function App() {
         />
       ) : (
         <>
+          {tab === "exercise" && stepTrend && <StepTrend trend={stepTrend} selectedDate={date} />}
           <section className="space-y-3">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-medium text-muted-foreground">{date === todayDate ? "今日记录" : `${date} 记录`}</h2>

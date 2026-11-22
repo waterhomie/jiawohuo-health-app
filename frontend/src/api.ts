@@ -124,8 +124,8 @@ export const updateRecord = (
     body: JSON.stringify({ value, estimated: false, ...extra }),
   }).then((r) => read<HealthRecord>(r));
 
-export const trends = (category: Category, days = 7, end?: string) =>
-  fetch(`/api/trends?category=${category}&days=${days}${end ? `&end=${end}` : ""}`).then((r) => read<Trend>(r));
+export const trends = (category: Category, days = 7, end?: string, unit?: string) =>
+  fetch(`/api/trends?category=${category}&days=${days}${end ? `&end=${end}` : ""}${unit ? `&unit=${encodeURIComponent(unit)}` : ""}`).then((r) => read<Trend>(r));
 
 export const weightRecords = (days = 30, end?: string) =>
   fetch(`/api/weight-records?days=${days}${end ? `&end=${end}` : ""}`).then((r) => read<HealthRecord[]>(r));
