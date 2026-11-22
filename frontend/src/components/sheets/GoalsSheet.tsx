@@ -83,7 +83,7 @@ export function GoalsSheet({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="bottom" className="mx-auto max-w-[430px] rounded-t-2xl px-4 pb-8">
+      <SheetContent side="bottom" className="mx-auto max-h-[calc(100dvh-1rem)] max-w-[430px] overflow-y-auto overscroll-contain rounded-t-2xl px-4 pb-8">
         <SheetHeader className="px-0">
           <SheetTitle>我的目标</SheetTitle>
           <SheetDescription>设置后会用于生成建议。</SheetDescription>
