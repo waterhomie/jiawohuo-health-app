@@ -1,11 +1,13 @@
 import { useRef, useState } from "react";
+import { InfoPopover } from "@/components/InfoPopover";
+import { ErrorNotice } from "@/components/Feedback";
+import { errorMessage } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   Sheet,
   SheetContent,
-  SheetDescription,
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
@@ -15,23 +17,23 @@ export function ImportSheet({
   open,
   onOpenChange,
   onImported,
-  onError,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onImported: () => void;
-  onError: (message: string) => void;
 }) {
   const [text, setText] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [isAppleHealth, setIsAppleHealth] = useState(false);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [result, setResult] = useState<ImportResult | null>(null);
+  const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [reading, setReading] = useState(false);
   const fileRequest = useRef(0);
 
   function reset() {
+    setError("");
     fileRequest.current += 1;
     setText("");
     setFile(null);
@@ -42,6 +44,7 @@ export function ImportSheet({
   }
 
   function pickFile(file: File) {
+    setError("");
     const request = ++fileRequest.current;
     const appleHealth = /\.(xml|zip)$/i.test(file.name);
     setText("");
@@ -56,7 +59,7 @@ export function ImportSheet({
           const nextPreview = await appleHealthPreview(file);
           if (request === fileRequest.current) setPreview(nextPreview);
         } catch (err) {
-          if (request === fileRequest.current) onError(`读取文件失败：${(err as Error).message}`);
+          if (request === fileRequest.current) setError(`读取文件失败：${errorMessage(err)}`);
         } finally {
           if (request === fileRequest.current) setReading(false);
         }
@@ -73,7 +76,7 @@ export function ImportSheet({
         if (request === fileRequest.current) setPreview(nextPreview);
       } catch (err) {
         if (request === fileRequest.current) {
-          onError(`读取文件失败：${(err as Error).message}`);
+          setError(`读取文件失败：${errorMessage(err)}`);
         }
       } finally {
         if (request === fileRequest.current) setReading(false);
@@ -82,12 +85,13 @@ export function ImportSheet({
     reader.onerror = () => {
       if (request !== fileRequest.current) return;
       setReading(false);
-      onError("读取文件失败，请重新选择文件。");
+      setError("读取文件失败，请重新选择文件。");
     };
     reader.readAsText(file, "UTF-8");
   }
 
   async function confirm() {
+    setError("");
     setBusy(true);
     try {
       setResult(isAppleHealth && file ? await appleHealthCommit(file) : await importCommit(text));
@@ -96,7 +100,7 @@ export function ImportSheet({
       setFile(null);
       onImported();
     } catch (err) {
-      onError(`导入失败：${(err as Error).message}`);
+      setError(`导入失败：${errorMessage(err)}`);
     } finally {
       setBusy(false);
     }
@@ -110,10 +114,15 @@ export function ImportSheet({
         if (!next) reset();
       }}
     >
-      <SheetContent side="bottom" className="mx-auto max-w-[430px] rounded-t-2xl px-4 pb-8">
-        <SheetHeader className="px-0">
-          <SheetTitle>导入记录</SheetTitle>
-          <SheetDescription>选择 CSV 或 Apple 健康 XML/ZIP，先预览，确认后才写入。</SheetDescription>
+      <SheetContent side="bottom" className="journal-sheet">
+        <SheetHeader>
+          <div className="journal-label-row">
+            <SheetTitle>导入记录</SheetTitle>
+            <InfoPopover label="导入格式说明">
+              <p>CSV 支持日期时间、类别、数值、单位和备注。</p>
+              <p>Apple 健康 XML/ZIP 支持体重、步数、运动时长和睡眠时长。导入前可预览。</p>
+            </InfoPopover>
+          </div>
         </SheetHeader>
 
         <div className="mt-4 grid gap-4">
@@ -135,12 +144,8 @@ export function ImportSheet({
             />
           </div>
 
-          <p className="text-xs text-muted-foreground">
-            CSV 支持日期时间/时间/datetime、类别/category、数值/value、单位/unit、说明/备注/note 等列名；可下载模板。
-            Apple 健康仅导入体重、步数、运动时长和睡眠时长。
-          </p>
-
-          {reading && <p className="text-sm text-muted-foreground">读取中…</p>}
+          <ErrorNotice message={error} />
+          {reading && <p role="status" className="text-sm text-muted-foreground">正在预览文件…</p>}
 
           {preview && (
             <div className="rounded-lg border p-3 text-sm">

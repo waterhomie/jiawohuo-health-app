@@ -1,5 +1,7 @@
 import { useState } from "react";
-import { Card } from "@/components/ui/card";
+import { ChartNoAxesCombined, ChevronRight, Plus } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { LoadingState } from "@/components/Feedback";
 import { RecordItem } from "@/components/RecordItem";
 import type { Category, Goals, HealthRecord, Overview } from "@/api";
 import { ICONS, TABS, scaleMaxFor } from "@/constants";
@@ -20,6 +22,12 @@ export function OverviewPanel({
   confirmingDelete,
   onEditWeight,
   onDeleteWeight,
+  onCancelDelete,
+  deleting,
+  deleteError,
+  onAddWeight,
+  onOpenCategory,
+  onImport,
 }: {
   period: OverviewPeriod;
   onPeriodChange: (period: OverviewPeriod) => void;
@@ -31,6 +39,12 @@ export function OverviewPanel({
   confirmingDelete: string | null;
   onEditWeight: (record: HealthRecord) => void;
   onDeleteWeight: (record: HealthRecord) => void;
+  onCancelDelete: () => void;
+  deleting: boolean;
+  deleteError: string;
+  onAddWeight: () => void;
+  onOpenCategory: (category: Category) => void;
+  onImport: () => void;
 }) {
   const [hoveredBar, setHoveredBar] = useState<string | null>(null);
   const weightSummary = weightPeriodSummary(weights);
@@ -38,80 +52,66 @@ export function OverviewPanel({
   const lastWeight = weightSummary.last;
   const weightChange = weightSummary.change;
   const weightDays = weightTrendDays(weights, overviewDateWindow(selectedDate, period));
-  const periodLabel = period === "week" ? "本周概览" : "本月概览";
+  const hasRecords = summary && TABS.some((tab) => summary.categories[tab.key].recorded_days > 0);
 
   return (
-    <div className="space-y-5">
-      <div className="grid grid-cols-2 gap-2 rounded-xl bg-muted/50 p-1" role="tablist" aria-label="概览时间范围">
-        {([
-          ["week", "本周"],
-          ["month", "本月"],
-        ] as const).map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            role="tab"
-            aria-selected={period === key}
-            className={`rounded-lg px-3 py-2 text-sm ${period === key ? "bg-background font-medium shadow-sm" : "text-muted-foreground"}`}
-            onClick={() => onPeriodChange(key)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      <section className="space-y-2">
-        <div className="flex items-baseline justify-between">
-          <h2 className="text-sm font-medium">{periodLabel}</h2>
-          {summary && <span className="text-xs text-muted-foreground">{summary.start} 至 {summary.end} · {summary.days} 天</span>}
-        </div>
-        {!summary ? (
-          <div className="rounded-xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
-            {loading ? "正在读取概览…" : "暂时无法读取概览，请稍后重试。"}
+    <div className="journal-overview">
+      <section aria-labelledby="overview-trends">
+        <div className="journal-section-heading">
+          <div>
+            <h2 id="overview-trends">记录概览</h2>
+            {summary && <span className="journal-period-range">{summary.start} 至 {summary.end}</span>}
           </div>
-        ) : (
-          <Card className="gap-0 divide-y p-0">
-            {TABS.map((tab) => {
-              const Icon = ICONS[tab.key];
-              const data = summary.categories[tab.key as Category];
-              const max = scaleMaxFor(tab.key, goals, data.days.map((day) => day.total));
-              return (
-                <div key={tab.key} className="flex items-center gap-2 px-3 py-3">
-                  <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                  <span className="w-10 shrink-0 text-sm">{tab.label}</span>
-                  <div className="min-w-0 flex-1">
-                    <MiniBars
-                      days={data.days}
-                      today={selectedDate}
-                      scaleMax={max}
-                      unit={data.unit}
-                      category={tab.key}
-                      activeKey={hoveredBar}
-                      onHoveredKeyChange={setHoveredBar}
-                    />
+          <div className="journal-segment" role="group" aria-label="概览时间范围">
+            {([["week", "本周"], ["month", "本月"]] as const).map(([key, label]) => (
+              <button key={key} type="button" aria-pressed={period === key} onClick={() => onPeriodChange(key)}>{label}</button>
+            ))}
+          </div>
+        </div>
+        {loading ? <LoadingState label="正在读取概览…" /> : summary && (
+          hasRecords ? (
+            <div className="journal-overview-data">
+              {TABS.filter((tab) => summary.categories[tab.key].recorded_days > 0).map((tab) => {
+                const Icon = ICONS[tab.key];
+                const data = summary.categories[tab.key];
+                const max = scaleMaxFor(tab.key, goals, data.days.map((day) => day.total));
+                return (
+                  <div key={tab.key} data-category={tab.key}>
+                    <button className="journal-overview-link" type="button" onClick={() => onOpenCategory(tab.key)} aria-label={`查看${tab.label}记录`}>
+                      <span className="journal-quick-icon"><Icon className="size-4" aria-hidden="true" /></span>
+                      <strong>{tab.label}</strong>
+                      <ChevronRight className="size-4" aria-hidden="true" />
+                    </button>
+                    <div className="min-w-0">
+                      <MiniBars days={data.days} today={selectedDate} scaleMax={max} unit={data.unit}
+                        category={tab.key} activeKey={hoveredBar} onHoveredKeyChange={setHoveredBar} />
+                      <p>{data.recorded_days} 天有记录</p>
+                    </div>
                   </div>
-                  <span className="w-[5.5rem] shrink-0 text-right text-xs tabular-nums text-muted-foreground">
-                    {data.recorded_days > 0 ? `${Math.round(data.total)} ${data.unit}` : "无记录"}
-                  </span>
-                </div>
-              );
-            })}
-          </Card>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="journal-overview-empty">
+              <span className="journal-quick-icon"><ChartNoAxesCombined className="size-5" aria-hidden="true" /></span>
+              <h3>这段时间还没有记录</h3>
+              <Button variant="outline" className="journal-utility" onClick={onImport}>导入记录</Button>
+            </div>
+          )
         )}
       </section>
-
-      <section className="space-y-2">
-        <div className="flex items-baseline justify-between">
-          <h2 className="text-sm font-medium">体重变化</h2>
-          <span className="text-xs text-muted-foreground">{period === "week" ? "本周" : "本月"}</span>
+      {!loading && <section aria-labelledby="overview-weight">
+        <div className="journal-section-heading">
+          <h2 id="overview-weight">体重记录</h2>
+          {firstWeight && <Button variant="outline" className="journal-utility" onClick={onAddWeight}><Plus />记录体重</Button>}
         </div>
-        <Card className="space-y-3 p-4">
-          {!firstWeight ? (
-            <p className="text-sm text-muted-foreground">
-              {loading ? "正在读取体重记录…" : "这个时间段还没有体重记录。"}
-            </p>
-          ) : (
-            <>
+        {!firstWeight ? (
+          <div className="journal-overview-empty">
+            <h3>这段时间还没有体重记录</h3>
+            <Button variant="outline" className="journal-utility" onClick={onAddWeight}><Plus />记录体重</Button>
+          </div>
+        ) : (
+          <div className="journal-panel space-y-3">
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <p className="text-xs text-muted-foreground">最早记录</p>
@@ -125,17 +125,14 @@ export function OverviewPanel({
                 </div>
               </div>
               <WeightLineChart days={weightDays} />
-              {weightChange == null ? (
-                <p className="border-t pt-3 text-xs text-muted-foreground">本周期只有一条测量记录，暂不能计算变化。</p>
-              ) : (
+              {weightChange != null && (
                 <p className="border-t pt-3 text-sm">
                   期间变化 <span className="font-medium tabular-nums">{weightChange > 0 ? "+" : ""}{weightChange.toFixed(1)} kg</span>
                   {goals.target_weight_kg != null && <span className="text-xs text-muted-foreground"> · 目标 {goals.target_weight_kg} kg</span>}
                 </p>
               )}
-            </>
-          )}
-        </Card>
+          </div>
+        )}
         {weights.slice(0, 5).map((record) => (
           <RecordItem
             key={record.id}
@@ -143,12 +140,12 @@ export function OverviewPanel({
             confirming={confirmingDelete === record.id}
             onEdit={() => onEditWeight(record)}
             onDelete={() => onDeleteWeight(record)}
+            onCancelDelete={onCancelDelete}
+            deleting={deleting}
+            deleteError={deleteError}
           />
         ))}
-        {weights.length === 0 && (
-          <p className="px-1 text-xs text-muted-foreground">可在饮食页点「记一条」并切换到体重添加测量。</p>
-        )}
-      </section>
+      </section>}
     </div>
   );
 }
