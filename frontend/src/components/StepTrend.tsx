@@ -1,4 +1,3 @@
-import { Card } from "@/components/ui/card";
 import { TrendBars } from "@/components/charts";
 import type { Trend } from "@/api";
 import { stepScaleMax } from "@/lib/chartScale";
@@ -6,12 +5,12 @@ import { stepScaleMax } from "@/lib/chartScale";
 export function StepTrend({ trend, selectedDate }: { trend: Trend; selectedDate: string }) {
   const scaleMax = stepScaleMax(trend.days.map((day) => day.total));
   return (
-    <section className="mb-5 space-y-2">
+    <section className="mt-3 space-y-2">
       <div className="flex items-baseline justify-between">
-        <h2 className="text-sm font-medium">近 7 天步数</h2>
+        <h3 className="text-sm font-medium">步数</h3>
         <span className="text-xs tabular-nums text-muted-foreground">合计 {Math.round(trend.total).toLocaleString()} 步</span>
       </div>
-      <Card className="p-4">
+      <div>
         <TrendBars trend={trend} today={selectedDate} scaleMax={scaleMax} />
         <details className="mt-3 border-t pt-2 text-xs">
           <summary className="cursor-pointer text-muted-foreground">查看每日步数表</summary>
@@ -28,7 +27,7 @@ export function StepTrend({ trend, selectedDate }: { trend: Trend; selectedDate:
             </table>
           </div>
         </details>
-      </Card>
+      </div>
     </section>
   );
 }

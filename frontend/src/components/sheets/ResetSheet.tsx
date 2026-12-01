@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { ErrorNotice } from "@/components/Feedback";
+import { errorMessage } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -17,15 +19,14 @@ export function ResetSheet({
   open,
   onOpenChange,
   onReset,
-  onError,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onReset: () => void;
-  onError: (message: string) => void;
 }) {
   const [counts, setCounts] = useState<ResetPreview | null>(null);
   const [confirmation, setConfirmation] = useState("");
+  const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ResetResult | null>(null);
 
@@ -37,14 +38,15 @@ export function ResetSheet({
         if (current) setCounts(next);
       })
       .catch((err) => {
-        if (current) onError(`读取清理范围失败：${(err as Error).message}`);
+        if (current) setError(`读取清理范围失败：${errorMessage(err)}`);
       });
     return () => {
       current = false;
     };
-  }, [open, onError]);
+  }, [open]);
 
   async function confirm() {
+    setError("");
     setBusy(true);
     try {
       const cleared = await resetAll(confirmation);
@@ -52,7 +54,7 @@ export function ResetSheet({
       setConfirmation("");
       onReset();
     } catch (err) {
-      onError(`清空失败：${(err as Error).message}`);
+      setError(`清空失败：${errorMessage(err)}`);
     } finally {
       setBusy(false);
     }
@@ -66,14 +68,15 @@ export function ResetSheet({
           setConfirmation("");
           setResult(null);
           setCounts(null);
+          setError("");
         }
         onOpenChange(next);
       }}
     >
-      <SheetContent side="bottom" className="mx-auto max-w-[430px] rounded-t-2xl px-4 pb-8">
-        <SheetHeader className="px-0">
+      <SheetContent side="bottom" className="journal-sheet">
+        <SheetHeader>
           <SheetTitle>清空全部数据</SheetTitle>
-          <SheetDescription>此操作不可撤销，仅清除本机数据库中的健康记录和全部目标。</SheetDescription>
+          <SheetDescription>清空后无法恢复。</SheetDescription>
         </SheetHeader>
         {result ? (
           <div className="mt-4 rounded-lg bg-primary/10 p-3 text-sm">
@@ -82,8 +85,9 @@ export function ResetSheet({
         ) : (
           <div className="mt-4 grid gap-4">
             <div className="rounded-lg border p-3 text-sm" aria-live="polite">
-              {counts ? `将清除 ${counts.records} 条健康记录和 ${counts.goals} 个目标。` : "正在读取清理范围…"}
+              {counts ? `将清除 ${counts.records} 条健康记录和 ${counts.goals} 个目标。` : error ? "暂时无法确认清理范围。" : "正在读取清理范围…"}
             </div>
+            <ErrorNotice message={error} />
             <div className="grid gap-2">
               <Label htmlFor="reset-confirm">输入「{CONFIRMATION}」以继续</Label>
               <Input

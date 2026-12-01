@@ -80,8 +80,19 @@ export type Interpret = {
 };
 
 async function read<T>(res: Response): Promise<T> {
-  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
-  return res.json() as Promise<T>;
+  if (!res.ok) {
+    if (res.status >= 500) throw new Error("暂时无法连接服务，请稍后重试。");
+    const body = await res.json().catch(() => null);
+    if (typeof body?.detail === "string") throw new Error(body.detail);
+    if (res.status === 422) throw new Error("请检查填写的内容后重试。");
+    throw new Error("请求未完成，请重试。");
+  }
+  return res.json().catch(() => { throw new Error("服务返回异常，请稍后重试。"); }) as Promise<T>;
+}
+
+export function errorMessage(error: unknown) {
+  if (error instanceof TypeError) return "暂时无法连接服务，请检查连接后重试。";
+  return error instanceof Error && error.message ? error.message : "请稍后重试。";
 }
 
 export const listRecords = (category: Category, date: string) =>
@@ -96,7 +107,7 @@ export const createRecord = (input: NewRecord) =>
 
 export const deleteRecord = (id: string) =>
   fetch(`/api/records/${id}`, { method: "DELETE" }).then((r) => {
-    if (!r.ok) throw new Error(`${r.status} 删除失败`);
+    if (!r.ok) return read<never>(r);
   });
 
 export const interpret = (category: Category, date: string) =>
@@ -115,13 +126,12 @@ export const estimate = (text: string) =>
 
 export const updateRecord = (
   id: string,
-  value: number | null,
-  extra?: { start_at?: string | null; end_at?: string | null; note?: string },
+  changes: Partial<Pick<HealthRecord, "value" | "note" | "start_at" | "end_at" | "estimated" | "estimate_basis">>,
 ) =>
   fetch(`/api/records/${id}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ value, estimated: false, ...extra }),
+    body: JSON.stringify(changes),
   }).then((r) => read<HealthRecord>(r));
 
 export const trends = (category: Category, days = 7, end?: string, unit?: string) =>

@@ -1,221 +1,146 @@
-import { useEffect, useState } from "react";
+import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
-import type { Category, NewRecord } from "../../api";
-import { EXERCISE_KINDS } from "../../constants";
-import { nowTime, sleepWindow } from "../../lib/time";
-
-const HINT: Record<Category, string> = {
-  diet: "食堂午饭：米饭 + 鸡腿",
-  exercise: "操场慢跑 3 公里",
-  sleep: "23:40 入睡，07:10 醒来",
-};
-
-const LABEL: Record<Category, string> = { diet: "饮食", exercise: "运动", sleep: "睡眠" };
+import { InfoPopover } from "@/components/InfoPopover";
+import { ErrorNotice } from "@/components/Feedback";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import type { Category, NewRecord } from "@/api";
+import { EXERCISE_KINDS, TABS } from "@/constants";
+import { nowTime, sleepWindow } from "@/lib/time";
 
 export function RecordSheet({
-  open,
-  onOpenChange,
-  category,
-  date,
-  saving,
-  onSubmit,
+  open, onOpenChange, onOpenChangeComplete, category, date, initialWeight, saving, error, onSubmit,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onOpenChangeComplete: (open: boolean) => void;
   category: Category;
   date: string;
+  initialWeight?: boolean;
   saving: boolean;
+  error: string;
   onSubmit: (payload: NewRecord) => void;
 }) {
   const [note, setNote] = useState("");
   const [value, setValue] = useState("");
-  const [time, setTime] = useState(nowTime());
-  const [kind, setKind] = useState<string>("run");
-  const [dietMode, setDietMode] = useState<"meal" | "weight">("meal");
-  const [bedtime, setBedtime] = useState("23:30");
-  const [wake, setWake] = useState("07:00");
-  const unit =
-    category === "exercise"
-      ? (EXERCISE_KINDS.find((k) => k.key === kind)?.unit ?? "分钟")
-      : category === "sleep"
-        ? "小时"
-        : dietMode === "weight"
-          ? "kg"
-          : "kcal";
+  const [time, setTime] = useState(nowTime);
+  const [kind, setKind] = useState<(typeof EXERCISE_KINDS)[number]["key"]>("run");
+  const [weightMode, setWeightMode] = useState(Boolean(initialWeight));
+  const [bedtime, setBedtime] = useState("");
+  const [wake, setWake] = useState("");
+  const [validation, setValidation] = useState("");
+  const tab = TABS.find((item) => item.key === category)!;
+  const isWeight = category === "diet" && weightMode;
+  const isMeal = category === "diet" && !isWeight;
+  const isSleep = category === "sleep";
+  const unit = isWeight ? "kg" : isSleep ? "小时" : isMeal ? "kcal" : EXERCISE_KINDS.find((item) => item.key === kind)!.unit;
+  const dateLabel = new Date(`${date}T12:00:00`).toLocaleDateString("zh-CN", { month: "long", day: "numeric", weekday: "long" });
+  const window = bedtime && wake ? sleepWindow(date, bedtime, wake) : null;
 
-  // 每次打开清空，避免上次输入残留
-  useEffect(() => {
-    if (!open) return;
-    setNote("");
-    setValue("");
-    setTime(nowTime());
-    setDietMode("meal");
-  }, [open]);
-
-  function submit(e: React.FormEvent) {
-    e.preventDefault();
-    if (category === "sleep") {
-      const { startAt, endAt } = sleepWindow(date, bedtime, wake);
-      onSubmit({
-        category,
-        occurred_at: endAt,
-        value: null,
-        unit: "小时",
-        note: note.trim(),
-        start_at: startAt,
-        end_at: endAt,
-      });
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving) return;
+    const description = note.trim();
+    const amount = value === "" ? null : Number(value);
+    if (isSleep && (!window || bedtime === wake)) {
+      setValidation(!window ? "请填写入睡和醒来的时间。" : "入睡和醒来的时间需要不同。");
       return;
     }
-    if (category === "diet" && dietMode === "weight") {
-      const weight = Number(value);
-      if (!Number.isFinite(weight) || weight <= 0) return;
-      onSubmit({
-        category,
-        occurred_at: `${date}T${time}:00`,
-        value: weight,
-        unit: "kg",
-        note: note.trim(),
-        kind: "weight",
-      });
+    if ((isMeal && !description) || (category === "exercise" && !description && amount === null)) {
+      setValidation(isMeal ? "请先写下这餐吃了什么。" : "请填写运动数值，或用一句话描述这次运动。");
       return;
     }
+    if ((isWeight && (amount === null || amount <= 0)) || (amount !== null && (!Number.isFinite(amount) || amount < 0 || (unit === "步" && !Number.isInteger(amount))))) {
+      setValidation(isWeight ? "请填写大于 0 的体重数值。" : unit === "步" ? "请填写大于或等于 0 的整数步数。" : "请填写大于或等于 0 的有效数值。");
+      return;
+    }
+    if (!isSleep && !time) {
+      setValidation("请选择记录时间。");
+      return;
+    }
+    setValidation("");
     onSubmit({
-      category,
-      occurred_at: `${date}T${time}:00`,
-      value: value ? Number(value) : null,
-      unit,
-      note: note.trim(),
-      kind: category === "exercise" ? kind : null,
+      category, occurred_at: window?.endAt ?? `${date}T${time}:00`,
+      value: amount, unit, note: description,
+      kind: isWeight ? "weight" : category === "exercise" ? kind : null,
+      start_at: window?.startAt, end_at: window?.endAt,
     });
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="bottom" className="mx-auto max-w-[430px] rounded-t-2xl px-4 pb-8">
-        <SheetHeader className="px-0">
-          <SheetTitle>
-            {category === "diet" && dietMode === "weight" ? "记录体重" : `记录${LABEL[category]}`}
-          </SheetTitle>
-          <SheetDescription>
-            {category === "diet"
-              ? dietMode === "weight"
-                ? "填写体重数值（kg），也可以补充说明。"
-                : "只写吃了什么就行，热量由系统估，估完可以改。"
-              : category === "sleep"
-                ? "填入睡和醒来的时间，时长自动算。"
-                : HINT[category]}
-          </SheetDescription>
+    <Sheet open={open} onOpenChange={onOpenChange} onOpenChangeComplete={onOpenChangeComplete}>
+      <SheetContent side="bottom" className="journal-sheet">
+        <SheetHeader>
+          <SheetTitle>{isWeight ? "记录体重" : tab.action}</SheetTitle>
+          <SheetDescription>{dateLabel}{isSleep ? "醒来" : ""}</SheetDescription>
         </SheetHeader>
-
-        {category === "diet" && (
-          <div role="group" aria-label="记录类型" className="mt-4 grid grid-cols-2 gap-2">
-            <Button
-              type="button"
-              variant={dietMode === "meal" ? "default" : "outline"}
-              onClick={() => {
-                setDietMode("meal");
-                setValue("");
-              }}
-            >
-              餐食
-            </Button>
-            <Button
-              type="button"
-              variant={dietMode === "weight" ? "default" : "outline"}
-              onClick={() => {
-                setDietMode("weight");
-                setValue("");
-              }}
-            >
-              体重
-            </Button>
-          </div>
-        )}
-
-        <form className="mt-4 grid gap-4" onSubmit={submit}>
+        <form className="journal-form" noValidate onSubmit={submit} onChange={() => setValidation("")}>
+          {category === "diet" && (
+            <div role="group" aria-label="记录类型" className="journal-segment">
+              {([["餐食", false], ["体重", true]] as const).map(([label, weight]) => (
+                <button key={label} type="button" aria-pressed={weightMode === weight} disabled={saving} onClick={() => {
+                  if (weightMode === weight) return;
+                  setWeightMode(weight);
+                  setValue("");
+                  setValidation("");
+                }}>{label}</button>
+              ))}
+            </div>
+          )}
           {category === "exercise" && (
             <div className="grid gap-2">
-              <Label>类型</Label>
-              <div className="grid grid-cols-3 gap-2">
-                {EXERCISE_KINDS.map((k) => (
-                  <Button
-                    key={k.key}
-                    type="button"
-                    variant={kind === k.key ? "default" : "outline"}
-                    size="sm"
-                    onClick={() => setKind(k.key)}
-                  >
-                    {k.label}
-                  </Button>
+              <Label>运动类型</Label>
+              <div role="group" aria-label="运动类型" className="journal-segment">
+                {EXERCISE_KINDS.map((item) => (
+                  <button key={item.key} type="button" aria-pressed={item.key === kind} disabled={saving} onClick={() => {
+                    if (kind === item.key) return;
+                    if (item.unit !== unit) setValue("");
+                    setValidation("");
+                    setKind(item.key);
+                  }}>{item.label}</button>
                 ))}
               </div>
             </div>
           )}
-
-          <div className="grid gap-2">
-            <Label htmlFor="note">说明</Label>
-            <Input
-              id="note"
-              autoFocus
-              value={note}
-              placeholder={category === "diet" && dietMode === "weight" ? "例如：晨起空腹" : HINT[category]}
-              onChange={(e) => setNote(e.target.value)}
-            />
-          </div>
-
-          {category === "sleep" ? (
-            <div className="grid grid-cols-2 gap-3">
-              <div className="grid gap-2">
-                <Label htmlFor="bedtime">入睡</Label>
-                <Input
-                  id="bedtime"
-                  type="time"
-                  value={bedtime}
-                  onChange={(e) => setBedtime(e.target.value)}
-                />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="wake">醒来</Label>
-                <Input id="wake" type="time" value={wake} onChange={(e) => setWake(e.target.value)} />
-              </div>
-            </div>
-          ) : (
-            <div className="grid grid-cols-2 gap-3">
-              {(category === "exercise" || (category === "diet" && dietMode === "weight")) && (
+          {isSleep ? (
+            <div className="grid gap-2">
+              <div className="grid grid-cols-2 gap-3">
                 <div className="grid gap-2">
-                  <Label htmlFor="value">数值（{unit}）</Label>
-                  <Input
-                    id="value"
-                    type="number"
-                    inputMode="decimal"
-                    required={category === "diet" && dietMode === "weight"}
-                    min={category === "diet" && dietMode === "weight" ? "0.1" : undefined}
-                    step={category === "diet" && dietMode === "weight" ? "0.1" : "any"}
-                    value={value}
-                    onChange={(e) => setValue(e.target.value)}
-                  />
+                  <Label htmlFor="bedtime">入睡时间{window && window.startAt.slice(0, 10) !== date && bedtime !== wake ? "（前一晚）" : ""}</Label>
+                  <Input id="bedtime" type="time" required value={bedtime} onChange={(event) => setBedtime(event.target.value)} disabled={saving} />
                 </div>
-              )}
-              <div className="grid gap-2">
-                <Label htmlFor="time">时间</Label>
-                <Input id="time" type="time" value={time} onChange={(e) => setTime(e.target.value)} />
+                <div className="grid gap-2">
+                  <Label htmlFor="wake">醒来时间</Label>
+                  <Input id="wake" type="time" required value={wake} onChange={(event) => setWake(event.target.value)} disabled={saving} />
+                </div>
               </div>
+
+            </div>
+          ) : isMeal ? null : (
+            <div className="grid gap-2">
+              <Label htmlFor="record-value">{isWeight ? "体重（kg）" : unit === "步" ? "步数" : "时长（分钟）"}</Label>
+              <Input id="record-value" type="number" inputMode={unit === "步" ? "numeric" : "decimal"} required={isWeight}
+                min={isWeight ? "0.1" : "0"} step={unit === "步" ? "1" : "any"} value={value}
+                 onChange={(event) => setValue(event.target.value)} disabled={saving} />
             </div>
           )}
-
-          <Button type="submit" disabled={saving}>
-            {saving ? "保存中…" : "保存"}
-          </Button>
+          <div className="grid gap-2">
+            <div className="journal-label-row">
+              <Label htmlFor="record-note">{isMeal ? "这餐吃了什么？" : "备注（选填）"}</Label>
+              {isMeal && <InfoPopover label="餐食记录说明">识别到常见食物时会估算热量。保存后可编辑数值。</InfoPopover>}
+            </div>
+            <Input id="record-note" value={note} placeholder={isWeight ? "例如：晨起测量" : tab.hint}
+              required={isMeal} onChange={(event) => setNote(event.target.value)} disabled={saving} />
+          </div>
+          {!isSleep && (
+            <div className="grid gap-2">
+              <Label htmlFor="record-time">记录时间</Label>
+              <Input id="record-time" type="time" required value={time} onChange={(event) => setTime(event.target.value)} disabled={saving} />
+            </div>
+          )}
+          <ErrorNotice message={validation || error} />
+          <Button type="submit" className="journal-primary w-full" disabled={saving}>{saving ? "保存中…" : "保存记录"}</Button>
         </form>
       </SheetContent>
     </Sheet>

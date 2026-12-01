@@ -48,7 +48,7 @@ export function MiniBars({
         const key = `${category}:${d.date}`;
         const active = activeKey === key;
         return (
-          <div key={d.date} className="relative flex min-w-0 flex-1">
+          <div key={d.date} className="relative flex min-w-0 max-w-4 flex-1">
             <button
               type="button"
               aria-label={`${d.date}：${dayValue(d, unit, scaleMax)}${d.date === today ? "（今天）" : ""}`}

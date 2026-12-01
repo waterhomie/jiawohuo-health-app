@@ -3,7 +3,6 @@ import { buttonVariants } from "@/components/ui/button";
 import {
   Sheet,
   SheetContent,
-  SheetDescription,
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
@@ -11,9 +10,9 @@ import { cn } from "@/lib/utils";
 import { exportUrl } from "../../api";
 
 const FORMATS = [
-  ["csv", "CSV（表格工具打开）"],
-  ["json", "JSON（程序再读取）"],
-  ["md", "Markdown（人直接看）"],
+  ["csv", "下载 CSV"],
+  ["json", "下载 JSON"],
+  ["md", "下载 Markdown"],
 ] as const;
 
 export function ExportSheet({
@@ -25,10 +24,9 @@ export function ExportSheet({
 }) {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="bottom" className="mx-auto max-w-[430px] rounded-t-2xl px-4 pb-8">
-        <SheetHeader className="px-0">
+      <SheetContent side="bottom" className="journal-sheet">
+        <SheetHeader>
           <SheetTitle>导出记录</SheetTitle>
-          <SheetDescription>选择导出格式。</SheetDescription>
         </SheetHeader>
         <div className="mt-4 grid gap-2">
           {FORMATS.map(([fmt, label]) => (
@@ -36,7 +34,7 @@ export function ExportSheet({
               key={fmt}
               href={exportUrl(fmt)}
               download
-              className={cn(buttonVariants({ variant: "outline" }), "justify-start")}
+              className={cn(buttonVariants({ variant: "outline" }), "journal-utility justify-start")}
             >
               <Download className="size-4" />
               {label}

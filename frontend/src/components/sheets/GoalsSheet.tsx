@@ -1,15 +1,16 @@
 import { useEffect, useState } from "react";
+import { InfoPopover } from "@/components/InfoPopover";
+import { ErrorNotice } from "@/components/Feedback";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   Sheet,
   SheetContent,
-  SheetDescription,
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { checkModelConnection, getModelConfig, saveModelConfig, type Goals, type ModelCheck, type ModelConfig } from "../../api";
+import { checkModelConnection, errorMessage, getModelConfig, saveModelConfig, type Goals, type ModelCheck, type ModelConfig } from "../../api";
 
 export function GoalsSheet({
   open,
@@ -17,12 +18,16 @@ export function GoalsSheet({
   goals,
   onSave,
   onReset,
+  saving,
+  error,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   goals: Goals;
   onSave: (next: Goals) => void;
   onReset: () => void;
+  saving: boolean;
+  error: string;
 }) {
   const [weight, setWeight] = useState("");
   const [sleep, setSleep] = useState("");
@@ -73,9 +78,9 @@ export function GoalsSheet({
       setModelConfig(saved);
       setModelKey("");
       setClearKey(false);
-      setConfigMessage("模型配置已保存在本机后端。密钥不会回传到页面。 ");
+      setConfigMessage("模型配置已保存。");
     } catch (error) {
-      setConfigMessage(`保存失败：${(error as Error).message}`);
+      setConfigMessage(`保存失败：${errorMessage(error)}`);
     } finally {
       setSavingConfig(false);
     }
@@ -83,11 +88,8 @@ export function GoalsSheet({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="bottom" className="mx-auto max-h-[calc(100dvh-1rem)] max-w-[430px] overflow-y-auto overscroll-contain rounded-t-2xl px-4 pb-8">
-        <SheetHeader className="px-0">
-          <SheetTitle>我的目标</SheetTitle>
-          <SheetDescription>设置后会用于生成建议。</SheetDescription>
-        </SheetHeader>
+      <SheetContent side="bottom" className="journal-sheet">
+        <SheetHeader><SheetTitle>设置</SheetTitle></SheetHeader>
         <form
           className="mt-4 grid gap-4"
           onSubmit={(e) => {
@@ -99,6 +101,7 @@ export function GoalsSheet({
             });
           }}
         >
+          <h3 className="font-semibold">我的目标</h3>
           <div className="grid gap-2">
             <Label htmlFor="goal-weight">目标体重（kg）</Label>
             <Input
@@ -135,14 +138,15 @@ export function GoalsSheet({
               onChange={(e) => setExercise(e.target.value)}
             />
           </div>
-          <Button type="submit">保存目标</Button>
+          <ErrorNotice message={error} />
+          <Button type="submit" disabled={saving}>{saving ? "保存中…" : "保存目标"}</Button>
         </form>
         <section className="mt-6 grid gap-3 border-t pt-4">
-          <div>
-            <h3 className="text-sm font-medium">模型服务（OpenAI 兼容）</h3>
-            <p className="mt-1 text-xs text-muted-foreground">
-              填服务基础地址（通常到 /v1）和模型名称。密钥由本机后端保存到操作系统凭据保管库，不会写入 .env 或回传到页面。
-            </p>
+          <div className="journal-label-row">
+            <h3 className="font-semibold">模型服务</h3>
+            <InfoPopover label="模型配置说明">
+              需要 OpenAI 兼容服务的基础地址（通常以 /v1 结尾）和模型名称。密钥保存在本机系统凭据保管库。
+            </InfoPopover>
           </div>
           <div className="grid gap-2">
             <Label htmlFor="llm-base-url">服务基础地址</Label>
@@ -160,12 +164,12 @@ export function GoalsSheet({
               autoComplete="new-password"
               value={modelKey}
               onChange={(event) => setModelKey(event.target.value)}
-              placeholder={modelConfig?.api_key_set ? "已有密钥；留空表示不更改" : "输入 API 密钥"}
+              placeholder={modelConfig?.api_key_set ? "留空保留现有密钥" : undefined}
             />
           </div>
           <label className="flex items-center gap-2 text-xs text-muted-foreground">
             <input type="checkbox" checked={clearKey} onChange={(event) => setClearKey(event.target.checked)} />
-            显式清除系统凭据保管库中的密钥
+            清除已保存的密钥
           </label>
           {modelConfig?.environment_overrides.length ? (
             <p className="rounded-md bg-muted p-2 text-xs text-muted-foreground">
@@ -177,10 +181,8 @@ export function GoalsSheet({
           </Button>
           {configMessage && <p role="status" className="text-xs text-muted-foreground">{configMessage}</p>}
           <div className="grid gap-2 border-t pt-3">
-            <p className="text-xs text-muted-foreground">
-              连接检查发送一条不含健康数据的测试消息，但供应商可能收费。生成建议会把所选日期和近 7 天相关健康记录发送给所选服务，也可能产生费用。
-            </p>
-            <Button
+            <div className="journal-label-row">
+              <Button
               type="button"
               variant="outline"
               disabled={checkingModel}
@@ -195,14 +197,15 @@ export function GoalsSheet({
                 }
               }}
             >
-              {checkingModel ? "检查中…" : "检查模型连接"}
-            </Button>
+                {checkingModel ? "检查中…" : "检查模型连接"}
+              </Button>
+              <InfoPopover label="连接检查说明">检查会发送一条测试消息，可能产生费用。测试消息不包含健康记录。</InfoPopover>
+            </div>
             {modelCheck && <p role="status" className="text-xs text-muted-foreground">{modelCheck.message}</p>}
           </div>
         </section>
         <section className="mt-4 grid gap-2 border-t pt-4">
           <h3 className="text-sm font-medium">数据管理</h3>
-          <p className="text-xs text-muted-foreground">清空所有健康记录和目标；不会触发自动清除。</p>
           <Button type="button" variant="destructive" onClick={onReset}>清空全部数据…</Button>
         </section>
       </SheetContent>

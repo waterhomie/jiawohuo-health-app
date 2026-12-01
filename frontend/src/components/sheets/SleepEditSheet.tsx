@@ -1,72 +1,87 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
-import type { HealthRecord } from "../../api";
-import { sleepWindow } from "../../lib/time";
+import { ErrorNotice } from "@/components/Feedback";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import type { HealthRecord, updateRecord } from "@/api";
+import { sleepWindow } from "@/lib/time";
 
-/** 睡眠记录只改起止时间，时长由后端重算。 */
 export function SleepEditSheet({
-  record,
-  onOpenChange,
-  onSave,
+  record, open, onOpenChange, onOpenChangeComplete, onSave, saving, error,
 }: {
-  record: HealthRecord | null;
+  record: HealthRecord;
+  open: boolean;
   onOpenChange: (open: boolean) => void;
-  onSave: (startAt: string, endAt: string) => void;
+  onOpenChangeComplete: (open: boolean) => void;
+  onSave: (changes: Parameters<typeof updateRecord>[1]) => void;
+  saving: boolean;
+  error: string;
 }) {
-  const [bed, setBed] = useState("23:30");
-  const [wake, setWake] = useState("07:00");
-
-  useEffect(() => {
-    if (!record) return;
-    setBed(record.start_at?.slice(11, 16) ?? "23:30");
-    setWake(record.end_at?.slice(11, 16) ?? "07:00");
-  }, [record]);
+  const previousBed = record.start_at?.slice(11, 16) ?? "";
+  const previousWake = record.end_at?.slice(11, 16) ?? "";
+  const hasWindow = Boolean(previousBed && previousWake);
+  const wakeDate = record.end_at?.slice(0, 10) ?? record.occurred_at.slice(0, 10);
+  const [bed, setBed] = useState(previousBed);
+  const [wake, setWake] = useState(previousWake);
+  const [hours, setHours] = useState(record.value == null ? "" : String(record.value));
+  const [note, setNote] = useState(record.note);
+  const [validation, setValidation] = useState("");
 
   return (
-    <Sheet open={record !== null} onOpenChange={onOpenChange}>
-      <SheetContent side="bottom" className="mx-auto max-w-[430px] rounded-t-2xl px-4 pb-8">
-        <SheetHeader className="px-0">
-          <SheetTitle>修改睡眠时间</SheetTitle>
+    <Sheet open={open} onOpenChange={onOpenChange} onOpenChangeComplete={onOpenChangeComplete}>
+      <SheetContent side="bottom" className="journal-sheet">
+        <SheetHeader>
+          <SheetTitle>编辑睡眠记录</SheetTitle>
+          <SheetDescription>{wakeDate} 醒来</SheetDescription>
         </SheetHeader>
-        <form
-          className="mt-4 grid gap-4"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!record) return;
-            const wakeDate = record.end_at?.slice(0, 10) ?? record.occurred_at.slice(0, 10);
+        <form className="journal-form" noValidate onChange={() => setValidation("")} onSubmit={(event) => {
+          event.preventDefault();
+          const nextNote = note.trim();
+          if (hasWindow) {
+            if (!bed || !wake || (bed === wake && (bed !== previousBed || wake !== previousWake))) {
+              setValidation(!bed || !wake ? "请填写入睡和醒来的时间。" : "入睡和醒来的时间需要不同。");
+              return;
+            }
+            if (bed === previousBed && wake === previousWake) {
+              onSave({ note: nextNote, estimated: record.estimated, estimate_basis: record.estimate_basis });
+              return;
+            }
             const { startAt, endAt } = sleepWindow(wakeDate, bed, wake);
-            onSave(startAt, endAt);
-          }}
-        >
-          <div className="grid grid-cols-2 gap-3">
-            <div className="grid gap-2">
-              <Label htmlFor="edit-bed">入睡</Label>
-              <Input
-                id="edit-bed"
-                type="time"
-                value={bed}
-                onChange={(e) => setBed(e.target.value)}
-              />
+            onSave({ note: nextNote, start_at: startAt, end_at: endAt });
+          } else {
+            const value = hours === "" ? null : Number(hours);
+            if (value !== null && (!Number.isFinite(value) || value < 0)) {
+              setValidation("请填写大于或等于 0 的睡眠时长。");
+              return;
+            }
+            onSave({ value, note: nextNote, estimated: value === record.value && record.estimated, estimate_basis: value === record.value ? record.estimate_basis : null });
+          }
+        }}>
+          {hasWindow ? (
+            <div className="grid grid-cols-2 gap-3">
+              <div className="grid gap-2">
+                <Label htmlFor="edit-bed">入睡时间</Label>
+                <Input id="edit-bed" type="time" required value={bed} onChange={(event) => setBed(event.target.value)} disabled={saving} />
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="edit-wake">醒来时间</Label>
+                <Input id="edit-wake" type="time" required value={wake} onChange={(event) => setWake(event.target.value)} disabled={saving} />
+              </div>
             </div>
+          ) : (
             <div className="grid gap-2">
-              <Label htmlFor="edit-wake">醒来</Label>
-              <Input
-                id="edit-wake"
-                type="time"
-                value={wake}
-                onChange={(e) => setWake(e.target.value)}
-              />
+              <Label htmlFor="edit-hours">睡眠时长（{record.unit ?? "小时"}）</Label>
+              <Input id="edit-hours" type="number" inputMode="decimal" min="0" step="any" value={hours}
+                onChange={(event) => setHours(event.target.value)} disabled={saving} />
             </div>
+          )}
+          <div className="grid gap-2">
+            <Label htmlFor="edit-sleep-note">备注（选填）</Label>
+            <Input id="edit-sleep-note" value={note} onChange={(event) => setNote(event.target.value)} disabled={saving} />
           </div>
-          <Button type="submit">保存</Button>
+          <ErrorNotice message={validation || error} />
+          <Button type="submit" className="journal-primary" disabled={saving}>{saving ? "保存中…" : "保存修改"}</Button>
         </form>
       </SheetContent>
     </Sheet>
