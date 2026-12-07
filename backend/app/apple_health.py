@@ -121,7 +121,8 @@ def _strip_apple_doctype(xml: bytes) -> bytes:
 
 def _time(value: str) -> datetime:
     # Preserve the timestamp's displayed local wall time; don't convert to server timezone.
-    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    normalized = re.sub(r" ([+-]\d{2})(\d{2})$", r"\1:\2", value)
+    parsed = datetime.fromisoformat(normalized.replace("Z", "+00:00"))
     return parsed.replace(tzinfo=None)
 
 
