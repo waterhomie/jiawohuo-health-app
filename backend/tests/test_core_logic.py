@@ -3,6 +3,7 @@ import unittest
 from datetime import date
 from io import BytesIO
 import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory, gettempdir
 from unittest.mock import patch
@@ -264,6 +265,26 @@ class ImportEndpointTests(unittest.TestCase):
                     second = client.post("/api/import/commit", json={"text": csv_text}).json()
                     self.assertEqual((second["inserted"], second["skipped"]), (0, 2))
 
+
+    def test_concurrent_imports_insert_the_same_record_once(self):
+        csv_text = "日期时间,类别,数值,单位,说明\n2026-11-21 08:10,运动,3000,步,晨间活动\n"
+        with TemporaryDirectory() as temp_dir:
+            with patch.object(db, "DB_PATH", Path(temp_dir) / "concurrent.sqlite"):
+                with TestClient(main.app) as client, ThreadPoolExecutor(max_workers=2) as pool:
+                    requests = [
+                        pool.submit(client.post, "/api/import/commit", json={"text": csv_text})
+                        for _ in range(2)
+                    ]
+                    outcomes = []
+                    for request in requests:
+                        response = request.result()
+                        self.assertEqual(response.status_code, 200, response.text)
+                        result = response.json()
+                        outcomes.append((result["inserted"], result["skipped"]))
+                    self.assertCountEqual(outcomes, [(1, 0), (0, 1)])
+                    records = client.get("/api/records", params={"category": "exercise"})
+                    self.assertEqual(records.status_code, 200, records.text)
+                    self.assertEqual(len(records.json()), 1)
 
     def test_apple_health_preview_then_commit_reuses_import_deduplication(self):
         with TemporaryDirectory() as temp_dir:

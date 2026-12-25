@@ -2,6 +2,7 @@
 
 import ipaddress
 import json
+import sqlite3
 import uuid
 from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
@@ -294,12 +295,11 @@ def export(format: str = Query(default="csv", pattern=r"^(csv|json|md)$")) -> Re
     )
 
 
-def _existing_keys() -> set[tuple]:
-    with db.connect() as conn:
-        rows = conn.execute(
-            "SELECT category, occurred_at, value, unit, kind, start_at, end_at, note FROM records"
-        ).fetchall()
-    return {(r["category"], r["occurred_at"], r["value"], r["unit"], r["kind"], r["start_at"], r["end_at"], r["note"]) for r in rows}
+def _existing_keys(conn: sqlite3.Connection) -> set[tuple]:
+    rows = conn.execute(
+        "SELECT category, occurred_at, value, unit, kind, start_at, end_at, note FROM records"
+    )
+    return {_row_key(row) for row in rows}
 
 
 @app.get("/api/import/template")
@@ -316,12 +316,13 @@ def import_preview(payload: ImportIn) -> ImportPreview:
     return _preview_import(importer.parse(payload.text))
 
 
-def _row_key(row: dict) -> tuple:
+def _row_key(row: dict | sqlite3.Row) -> tuple:
     return (row["category"], row["occurred_at"], row["value"], row["unit"], row["kind"], row["start_at"], row["end_at"], row["note"])
 
 
 def _preview_import(parsed: dict) -> ImportPreview:
-    known = _existing_keys()
+    with db.connect() as conn:
+        known = _existing_keys(conn)
     duplicates = 0
     for row in parsed["rows"]:
         key = _row_key(row)
@@ -336,9 +337,11 @@ def _preview_import(parsed: dict) -> ImportPreview:
 
 
 def _commit_import(parsed: dict) -> ImportResult:
-    known = _existing_keys()
     inserted = skipped = 0
     with db.connect() as conn:
+        # Reserve the write transaction before checking for duplicates.
+        conn.execute("BEGIN IMMEDIATE")
+        known = _existing_keys(conn)
         for row in parsed["rows"]:
             key = _row_key(row)
             if key in known:
