@@ -23,6 +23,13 @@ function rangeStart(end: string, range: string) {
   return last.toISOString().slice(0, 10);
 }
 
+const focus = {
+  diet: { title: "饮食解读", hint: "记录热量、进餐时点与常见食物" },
+  exercise: { title: "运动解读", hint: "活动频率、计时时长与步数变化" },
+  sleep: { title: "睡眠解读", hint: "睡眠时长、短睡天数与作息波动" },
+  overview: { title: "综合解读", hint: "分段趋势、同日对照与次日睡眠" },
+};
+
 export function AdvicePanel({ category, date }: { category: Category | "overview"; date: string }) {
   const [range, setRange] = useState("28");
   const [from, setFrom] = useState(() => rangeStart(date, "28"));
@@ -69,8 +76,8 @@ export function AdvicePanel({ category, date }: { category: Category | "overview
     <section aria-labelledby="advice-title" className={`journal-panel grid min-w-0 gap-2 ${combined ? "mb-5" : ""}`}>
       <div className="journal-section-heading">
         <div className="flex items-center gap-1">
-          <h2 id="advice-title" className="journal-panel-title"><Sparkles aria-hidden="true" />{combined ? "AI 综合解读" : "AI 解读"}</h2>
-          <InfoPopover label="记录解读说明">解读范围独立于下方图表，默认截至所选日期。只发送所选范围的逐日统计、时间和相关运动及睡眠目标，不含备注或体重。未连接时展示本地统计。</InfoPopover>
+          <h2 id="advice-title" className="journal-panel-title"><Sparkles aria-hidden="true" />AI {focus[category].title}</h2>
+          <InfoPopover label="记录解读说明">解读范围独立于下方图表。{combined ? "只在概览对照不同类别：按配对日的中位数分组，每组至少 5 个样本，只描述差异，不推断因果。" : "只分析本页类别。"}模型只收到本机计算的统计摘要和相关目标，不发送原始备注、体重或逐日明细。{category === "diet" && "常见食物词在本机匹配，仅发送提及天数，不能代表完整食谱。"}</InfoPopover>
         </div>
         <Button className="journal-primary" onClick={() => void ask()} disabled={!valid || busy || !coverage?.label || coverage.empty}>
           {busy ? "生成中…" : result ? "重新生成" : "生成解读"}
@@ -87,8 +94,9 @@ export function AdvicePanel({ category, date }: { category: Category | "overview
           <label className="flex items-center gap-1">至<input aria-label="解读结束日期" className="min-w-0 rounded-lg border px-2 py-2" type="date" value={until} max={today()} onChange={(e) => setUntil(e.target.value)} /></label>
         </> : <span className="text-xs text-muted-foreground tabular-nums">{start} 至 {end}</span>}
       </fieldset>
+      <p className="text-sm">{focus[category].hint}</p>
       <p className="text-xs text-muted-foreground" aria-live="polite">{!valid ? "请按先后顺序选择日期，最多 92 天，不能晚于今天。" : coverage?.error || (coverage?.empty ? "这段时间暂无相关记录，换个日期试试。" : coverage?.label || "正在核对记录…")}</p>
-      <p className="text-xs text-muted-foreground">点击生成会将逐日统计发送至已配置的模型服务，可能产生费用。</p>
+      <p className="text-xs text-muted-foreground">生成时会发送统计摘要{category === "diet" && "（含常见食物词提及天数）"}至模型服务，可能产生费用。</p>
       {error && <ErrorNotice message={error} />}
       {result && <div className="journal-reveal" aria-live="polite"><AdviceCard result={result} /></div>}
     </section>
@@ -105,9 +113,20 @@ function AdviceCard({ result }: { result: Interpret }) {
         {result.total_tokens != null && <span>{result.total_tokens.toLocaleString()} tokens</span>}
       </div>
       {result.mock && result.fallback_reason && <p role="status" className="text-xs text-muted-foreground">{result.fallback_reason}</p>}
-      <p className="text-sm font-medium">{result.text}</p>
-      {result.observation && <p className="text-sm">{result.observation}</p>}
-      <p className="text-sm text-primary">{result.suggestion}</p>
+      <p className="text-base font-semibold text-pretty">{result.text}</p>
+      {result.observation && <p className="text-sm text-pretty">{result.observation}</p>}
+      <div className="rounded-xl bg-muted px-3 py-2.5">
+        <h3 className="mb-1 text-xs font-semibold text-primary">{result.mock ? "下一步" : "下周试一件事"}</h3>
+        <p className="text-sm text-pretty">{result.suggestion}</p>
+      </div>
+      {result.statistics.length > 0 && (
+        <details className="border-t text-xs text-muted-foreground">
+          <summary className="cursor-pointer py-2 font-medium">查看统计依据</summary>
+          <ul className="max-h-64 space-y-2 overflow-y-auto leading-relaxed">
+            {result.statistics.map((line, index) => <li key={index}>{line}</li>)}
+          </ul>
+        </details>
+      )}
       {result.basis.length > 0 && (
         <details className="text-xs text-muted-foreground">
           <summary className="cursor-pointer py-2">查看逐日依据（{result.basis.length} 天）</summary>

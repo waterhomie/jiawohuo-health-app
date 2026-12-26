@@ -65,6 +65,7 @@ class InterpretOut(BaseModel):
     model: str | None = None
     elapsed_ms: int | None = None
     total_tokens: int | None = None
+    statistics: list[str] = Field(default_factory=list)
     basis: list[str]
     suggestion: str
     mock: bool = True

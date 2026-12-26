@@ -208,6 +208,60 @@ class AdviceTests(unittest.TestCase):
         self.assertEqual(result["suggestion"], "持续记录")
 
 
+    def test_category_prompts_use_only_selected_facts_and_no_raw_notes(self):
+        day = "2026-11-21"
+        rows = [record(category="diet", unit="kcal", value=420, note="鸡蛋、牛奶、鸡蛋 private-note"),
+                record(category="diet", unit="kcal", value=None, note="牛奶", occurred_at=day + "T19:30:00"),
+                record(value=31), record(category="sleep", unit="小时", value=7.5)]
+        for category, exclude in [("diet", ("睡眠", "运动")), ("sleep", ("饮食", "运动")), ("exercise", ("饮食", "睡眠"))]:
+            with self.subTest(category=category), patch.object(llm, "configured", return_value=True), patch.object(
+                llm, "chat", return_value=('{"text":"发现","suggestion":"建议"}', {})
+            ) as chat:
+                result = advisor.build(InterpretIn(category=category, date=day), rows, Goals())
+                system, prompt = chat.call_args.args
+                self.assertEqual(prompt, "\n".join(result["statistics"]))
+                for token in (*exclude, "private-note", "2026-11-21 ·"):
+                    self.assertNotIn(token, system + prompt)
+                if category == "diet":
+                    for token in ("鸡蛋 1 天", "牛奶 1 天", "19:30", "1 条没有热量数值"):
+                        self.assertIn(token, prompt)
+                else:
+                    self.assertNotIn("鸡蛋", prompt)
+
+    def test_wrong_category_response_falls_back_without_another_request(self):
+        raw = '{"text":"缺少运动和睡眠记录","suggestion":"请补充信息"}'
+        with patch.object(llm, "configured", return_value=True), patch.object(llm, "chat", return_value=(raw, {})) as chat:
+            result = advisor.build(InterpretIn(category="diet", date="2026-11-21"), [record(category="diet", unit="kcal")], Goals())
+            self.assertTrue(result["mock"])
+            self.assertNotIn("睡眠", result["text"])
+            self.assertIn("范围", result["fallback_reason"])
+            chat.assert_called_once()
+
+    def test_full_period_and_midnight_sleep(self):
+        request = InterpretIn(category="sleep", date="2026-12-26", days=90)
+        rows = [record(category="sleep", unit="小时", value=hours, occurred_at=day + "T07:00:00",
+                       start_at=bed, end_at=day + "T07:00:00")
+                for day, hours, bed in [("2026-09-28", 7.17, "2026-09-27T23:50:00"),
+                                        ("2026-11-10", 6.83, "2026-11-10T00:10:00"),
+                                        ("2026-12-26", 5.5, "2026-12-26T01:30:00")]]
+        facts, _ = advisor._facts(request, rows, Goals(target_sleep_hours=7))
+        text = "\n".join(facts)
+        for term in ("09-28 至 10-27", "10-28 至 11-26", "11-27 至 12-26", "不足 6 小时 1 天",
+                     "入睡时间跨度 100 分钟", "达到目标 7 小时：1/3 天"):
+            self.assertIn(term, text)
+
+    def test_overview_pairs_next_day_sleep_and_requires_enough_samples(self):
+        request = InterpretIn(category="overview", date="2026-11-21", days=14)
+        rows = []
+        for i in range(10):
+            rows.append(record(occurred_at=f"2026-11-{10+i}T12:00:00", unit="步", value=1000 if i%2 else 6000))
+            rows.append(record(category="sleep", occurred_at=f"2026-11-{11+i}T07:00:00", unit="小时", value=6 if i%2 else 8))
+        facts, _ = advisor._facts(request, rows, Goals())
+        self.assertIn("≤ 组 5 天均值 6 小时，> 组 5 天均值 8 小时", "\n".join(facts))
+        facts, _ = advisor._facts(request, rows[:-1], Goals())
+        self.assertIn("仅 9 对，暂不分组", "\n".join(facts))
+        self.assertNotIn("计时运动与", "\n".join(facts))
+
     def test_overview_scopes_daily_evidence_and_reports_call_metadata(self):
         config = {"LLM_API_KEY": "fake-only", "LLM_BASE_URL": "https://model.example", "LLM_MODEL": "demo-model"}
         response = httpx.Response(200, request=httpx.Request("POST", config["LLM_BASE_URL"]), json={
