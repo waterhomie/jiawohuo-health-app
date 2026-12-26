@@ -2,10 +2,10 @@ import { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import {
   ArrowDownToLine, ArrowUpFromLine, CalendarDays, ChartNoAxesColumnIncreasing, Check, ChevronRight,
-  HeartPulse, LayoutDashboard, Play, Plus, Settings, Sparkles, Square, Timer, X,
+  HeartPulse, LayoutDashboard, Play, Plus, Settings, Square, Timer, X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { AdviceCard } from "@/components/AdviceCard";
+import { AdvicePanel } from "@/components/AdviceCard";
 import { InfoPopover } from "@/components/InfoPopover";
 import { ErrorNotice, LoadingState } from "@/components/Feedback";
 import { RecordItem } from "@/components/RecordItem";
@@ -20,9 +20,9 @@ import { RecordSheet } from "@/components/sheets/RecordSheet";
 import { SleepEditSheet } from "@/components/sheets/SleepEditSheet";
 import { ValueEditSheet } from "@/components/sheets/ValueEditSheet";
 import {
-  createRecord, deleteRecord, errorMessage, estimate, getGoals, interpret, listRecords, overview,
+  createRecord, deleteRecord, errorMessage, estimate, getGoals, listRecords, overview,
   putGoals, trends, updateRecord, weightRecords, type Category, type Goals, type HealthRecord,
-  type Interpret, type NewRecord, type Overview, type Trend,
+  type NewRecord, type Overview, type Trend,
 } from "./api";
 import { ICONS, TABS, scaleMaxFor } from "./constants";
 import { clock, nowTime, today } from "./lib/time";
@@ -55,7 +55,6 @@ export default function App() {
   const [editing, setEditing] = useState<{ record: HealthRecord; open: boolean } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [advice, setAdvice] = useState<{ key: string; result?: Interpret; error?: string } | null>(null);
   const [runStart, setRunStart] = useState<number | null>(() => {
     try {
       const saved = Number(sessionStorage.getItem("jiawohuo.runStart"));
@@ -75,7 +74,6 @@ export default function App() {
   const activeView = view?.key === viewKey ? view : null;
   const overviewData = activeView?.data && "summary" in activeView.data ? activeView.data : null;
   const categoryData = activeView?.data && "records" in activeView.data ? activeView.data : null;
-  const activeAdvice = advice?.key === `${viewKey}/${revision}` ? advice : null;
   const dateLabel = date === todayDate ? "今天" : new Date(`${date}T12:00:00`).toLocaleDateString("zh-CN", { month: "long", day: "numeric" });
 
   useEffect(() => {
@@ -131,7 +129,6 @@ export default function App() {
       setNotice("");
       setActionError("");
       setConfirmDelete(null);
-      setAdvice(null);
       window.scrollTo(0, 0);
     }
 
@@ -262,18 +259,6 @@ export default function App() {
     }, "修改已保存。");
   }
 
-  async function ask() {
-    if (!current || (activeAdvice && !activeAdvice.error && !activeAdvice.result)) return;
-    const key = `${viewKey}/${revision}`;
-    setAdvice({ key });
-    try {
-      const result = await interpret(current.key, date);
-      setAdvice((previous) => previous?.key === key ? { key, result } : previous);
-    } catch (error) {
-      setAdvice((previous) => previous?.key === key ? { key, error: `暂时无法生成建议。${errorMessage(error)}` } : previous);
-    }
-  }
-
   const hasSteps = Boolean(categoryData?.steps?.recorded_days);
   const hasTrend = categoryData && categoryData.trend.all_recorded_days > 0;
   const showHeaderAdd = !categoryData || categoryData.records.length > 0 || hasTrend;
@@ -314,7 +299,6 @@ export default function App() {
                 onChange={(event) => {
                   if (!event.target.value || event.target.value > todayDate) return;
                   setDate(event.target.value);
-                  setAdvice(null);
                   setNotice("");
                   setActionError("");
                   setConfirmDelete(null);
@@ -324,7 +308,6 @@ export default function App() {
             </div>
             {date !== todayDate && <Button type="button" variant="ghost" className="journal-utility" onClick={() => {
               setDate(todayDate);
-              setAdvice(null);
               setNotice("");
               setActionError("");
               setConfirmDelete(null);
@@ -355,6 +338,8 @@ export default function App() {
 
         {activeView?.error && <ErrorNotice message={activeView.error} onRetry={() => { setView(null); refresh(); }} />}
 
+        {page === "overview" && <AdvicePanel key={`${date}/${revision}`} category="overview" date={date} />}
+
         {page === "overview" ? (
           !activeView?.error && <OverviewPanel
             period={period} onPeriodChange={(next) => { setPeriod(next); setConfirmDelete(null); setActionError(""); }} summary={overviewData?.summary ?? null}
@@ -380,22 +365,7 @@ export default function App() {
                 </div>
               )}
 
-              {categoryData && hasTrend && (
-                <section aria-labelledby="advice-title" className="journal-panel">
-                  <div className="journal-section-heading">
-                    <div className="flex items-center gap-1">
-                      <h2 id="advice-title" className="journal-panel-title"><Sparkles aria-hidden="true" />AI 解读</h2>
-                      <InfoPopover label="记录解读说明">生成时会结合所选日期的记录、近 7 天汇总和目标。配置外部模型后，相关数据会发送给该服务，可能产生费用。未连接模型时展示本地示例。</InfoPopover>
-                    </div>
-                    <Button className="journal-primary" onClick={() => void ask()} disabled={Boolean(activeAdvice && !activeAdvice.result && !activeAdvice.error)}>
-                      {activeAdvice?.result ? "重新生成" : activeAdvice && !activeAdvice.error ? "生成中…" : "生成解读"}
-                    </Button>
-                  </div>
-                  <p className="mt-1 text-xs text-muted-foreground">近 7 天有 {categoryData.trend.all_recorded_days} 天记录了{current.label}</p>
-                  {activeAdvice?.error && <div className="mt-3"><ErrorNotice message={activeAdvice.error} /></div>}
-                  {activeAdvice?.result && <div className="journal-reveal mt-3"><AdviceCard result={activeAdvice.result} /></div>}
-                </section>
-              )}
+              {categoryData && <AdvicePanel key={`${viewKey}/${revision}`} category={current.key} date={date} />}
 
               {categoryData && hasTrend && (
                 <section aria-labelledby="trend-title" className="journal-panel">

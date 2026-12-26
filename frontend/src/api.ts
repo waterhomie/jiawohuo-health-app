@@ -75,9 +75,14 @@ export type Estimate = {
 
 export type Interpret = {
   text: string;
+  observation: string | null;
+  model: string | null;
+  elapsed_ms: number | null;
+  total_tokens: number | null;
   basis: string[];
   suggestion: string;
   mock: boolean;
+  fallback_reason: string | null;
 };
 
 async function read<T>(res: Response): Promise<T> {
@@ -111,11 +116,11 @@ export const deleteRecord = (id: string) =>
     if (!r.ok) return read<never>(r);
   });
 
-export const interpret = (category: Category, date: string) =>
+export const interpret = (category: Category | "overview", date: string, days: number) =>
   fetch("/api/interpret", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ category, date }),
+    body: JSON.stringify({ category, date, days }),
   }).then((r) => read<Interpret>(r));
 
 export const estimate = (text: string) =>
