@@ -226,28 +226,19 @@ def put_goals(payload: Goals) -> Goals:
 
 @app.post("/api/interpret", response_model=InterpretOut)
 def interpret(payload: InterpretIn) -> InterpretOut:
-    day = Date.fromisoformat(payload.date)
-    week_start = (day - timedelta(days=6)).isoformat()
+    try:
+        end = Date.fromisoformat(payload.date)
+        start = end - timedelta(days=payload.days - 1)
+    except (ValueError, OverflowError):
+        raise HTTPException(status_code=422, detail="请选择有效的解读日期。") from None
     with db.connect() as conn:
-        day_rows = conn.execute(
-            "SELECT * FROM records WHERE category = ? AND substr(occurred_at, 1, 10) = ?"
-            " ORDER BY occurred_at",
-            (payload.category, payload.date),
+        rows = conn.execute(
+            "SELECT * FROM records WHERE substr(occurred_at, 1, 10) BETWEEN ? AND ?"
+            " AND kind IS NOT 'weight' AND (? = 'overview' OR category = ?) ORDER BY occurred_at",
+            (start.isoformat(), payload.date, payload.category, payload.category),
         ).fetchall()
-        week_rows = conn.execute(
-            "SELECT * FROM records WHERE category = ? AND substr(occurred_at, 1, 10) >= ?"
-            " AND substr(occurred_at, 1, 10) <= ? ORDER BY occurred_at",
-            (payload.category, week_start, payload.date),
-        ).fetchall()
-    records = [_record_model(r) for r in day_rows]
-    week_records = [_record_model(r) for r in week_rows]
-    if payload.category == "diet":
-        records = [r for r in records if r.kind != "weight"]
-        week_records = [r for r in week_records if r.kind != "weight"]
-    goals = get_goals()
-    # 趋势必须用最近 7 天的记录，不能只用当天，否则"近 7 天"写出来是假的
-    trend = stats.trend(week_records, 7, day, stats.UNIT[payload.category])
-    return InterpretOut(**advisor.build(payload.category, records, trend, goals))
+    records = [_record_model(row) for row in rows]
+    return InterpretOut(**advisor.build(payload, records, get_goals()))
 
 
 @app.get("/api/trends")
@@ -450,7 +441,7 @@ def model_check() -> ModelCheckOut:
 
 @app.get("/api/overview")
 def overview(
-    days: int = Query(default=7, ge=1, le=90),
+    days: int = Query(default=7, ge=1, le=92),
     end: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
 ) -> dict:
     """三类放一起看：回答"最近几天发生了什么"。"""

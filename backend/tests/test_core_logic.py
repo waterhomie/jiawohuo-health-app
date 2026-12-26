@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from app import advisor, apple_health, db, importer, llm, main, mock, stats
-from app.schemas import Goals, Record
+from app.schemas import Goals, InterpretIn, Record
 
 
 def record(*, category="exercise", occurred_at="2026-11-21T12:00:00", value=1,
@@ -49,7 +49,8 @@ class TrendTests(unittest.TestCase):
         self.assertEqual(mixed["recorded_days"], 1)
         self.assertEqual(mixed["total"], 30)
         self.assertEqual(mixed["other_units"], [{"unit": "步", "total": 36000}])
-        facts = advisor._facts("exercise", [], mixed, Goals())
+        summary, _ = advisor._facts(InterpretIn(category="exercise", date=str(end)), [*steps, record(value=30)], Goals())
+        facts = "\n".join(summary)
         self.assertIn("6/7 天有运动记录", facts)
         self.assertIn("36000", facts)
 
@@ -176,8 +177,8 @@ class AdviceTests(unittest.TestCase):
     def test_zero_values_are_visible_and_empty_advice_does_not_claim_unobserved_facts(self):
         zero = record(category="diet", value=0, unit="kcal")
         self.assertIn("0 kcal", mock.build("diet", [zero])["basis"][0])
-        trend = stats.trend([zero], 7, date(2026, 11, 21), "kcal")
-        self.assertIn("0 kcal", advisor._facts("diet", [zero], trend, Goals()))
+        _, basis = advisor._facts(InterpretIn(category="diet", date="2026-11-21"), [zero], Goals())
+        self.assertIn("0 kcal", basis[0])
         empty = mock.build("sleep", [])
         self.assertNotIn("右下角", empty["suggestion"])
         self.assertIn("所选日期还没有睡眠记录", empty["text"])
@@ -190,20 +191,66 @@ class AdviceTests(unittest.TestCase):
                 Goals(**{field: -1})
 
     def test_malformed_model_responses_fall_back_and_valid_json_is_accepted(self):
-        trend = stats.trend([], 7, date(2026, 11, 21), "kcal")
+        request = InterpretIn(category="diet", date="2026-11-21")
+        rows = [record(category="diet", unit="kcal")]
         for raw in ("not json", "[]", "null", '{"text": 4, "suggestion": "ok"}', '{"text": "", "suggestion": "ok"}'):
             with self.subTest(raw=raw), patch("app.advisor.llm.configured", return_value=True), patch(
-                "app.advisor.llm.chat", return_value=raw
+                "app.advisor.llm.chat", return_value=(raw, {})
             ):
-                self.assertTrue(advisor.build("diet", [], trend, Goals())["mock"])
+                self.assertTrue(advisor.build(request, rows, Goals())["mock"])
 
         with patch("app.advisor.llm.configured", return_value=True), patch(
-            "app.advisor.llm.chat", return_value='```json\n{"text":"  有记录  ","suggestion":"  持续记录  "}\n```'
+            "app.advisor.llm.chat", return_value=('```json\n{"text":"  有记录  ","suggestion":"  持续记录  "}\n```', {})
         ):
-            result = advisor.build("diet", [], trend, Goals())
+            result = advisor.build(request, rows, Goals())
         self.assertFalse(result["mock"])
         self.assertEqual(result["text"], "有记录")
         self.assertEqual(result["suggestion"], "持续记录")
+
+
+    def test_overview_scopes_daily_evidence_and_reports_call_metadata(self):
+        config = {"LLM_API_KEY": "fake-only", "LLM_BASE_URL": "https://model.example", "LLM_MODEL": "demo-model"}
+        response = httpx.Response(200, request=httpx.Request("POST", config["LLM_BASE_URL"]), json={
+            "choices": [{"message": {"content": '{"text":"发现","observation":"对比","suggestion":"行动"}'}}],
+            "usage": {"total_tokens": 375},
+        })
+        with TemporaryDirectory() as tmp, patch.object(db, "DB_PATH", Path(tmp) / "range.sqlite"), patch.object(
+            llm, "_load_env", return_value=config
+        ), patch("app.llm.httpx.post", return_value=response) as post, TestClient(main.app) as client:
+            for day, category, unit, value, kind in [
+                ("09-26", "diet", "kcal", 333, None), ("09-27", "diet", "kcal", 420, None),
+                ("12-24", "diet", "kg", 67, "weight"), ("12-25", "exercise", "步", 6500, "steps"),
+                ("12-25", "exercise", "分钟", 30, "run"), ("12-26", "sleep", "小时", 7.3, "sleep"),
+                ("12-27", "sleep", "小时", 9, "sleep"),
+            ]:
+                created = client.post("/api/records", json={"category": category, "occurred_at": f"2026-{day}T08:00:00",
+                    "kind": kind, "unit": unit, "value": value, "note": "private-note"})
+                created.raise_for_status()
+            request = {"category": "overview", "date": "2026-12-26", "days": 91}
+            result = client.post("/api/interpret", json=request).json()
+            self.assertFalse(result["mock"])
+            self.assertEqual(len(result["basis"]), 3)
+            self.assertEqual(result["observation"], "对比")
+            self.assertEqual(result["total_tokens"], 375)
+            self.assertGreaterEqual(result["elapsed_ms"], 0)
+            self.assertEqual(result["model"], "demo-model")
+            post.assert_called_once()
+            prompt = post.call_args.kwargs["json"]["messages"][1]["content"]
+            for term in ("420 kcal", "6500 步", "30 分钟", "7.3 小时", "1/91 天有饮食记录"):
+                self.assertIn(term, prompt)
+            for term in ("333 kcal", "kg", "private-note", "9 小时", "fake-only"):
+                self.assertNotIn(term, prompt)
+            single = client.post("/api/interpret", json={**request, "category": "sleep"}).json()
+            self.assertEqual(len(single["basis"]), 1)
+            self.assertNotIn("6500", post.call_args.kwargs["json"]["messages"][1]["content"])
+            post.reset_mock()
+            for days in (0, 93):
+                self.assertEqual(client.post("/api/interpret", json={**request, "days": days}).status_code, 422)
+            self.assertEqual(client.post("/api/interpret", json={**request, "date": "2026-02-30"}).status_code, 422)
+            empty = client.post("/api/interpret", json={**request, "category": "diet", "days": 7}).json()
+            self.assertTrue(empty["mock"])
+            self.assertEqual(empty["basis"], [])
+            post.assert_not_called()
 
 
 class NutritionEstimateTests(unittest.TestCase):
@@ -607,7 +654,7 @@ class ResetAndModelEndpointTests(unittest.TestCase):
                 self.assertIn(str(status), message)
                 self.assertIn(hint, message)
                 self.assertNotIn(secret, message)
-                result = advisor.build("exercise", [], stats.trend([], 7, date(2026, 11, 21), "分钟"), Goals())
+                result = advisor.build(InterpretIn(category="exercise", date="2026-11-21"), [record()], Goals())
                 self.assertTrue(result["mock"])
                 self.assertEqual(result["fallback_reason"], message)
 

@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+from time import perf_counter
 
 import httpx
 
@@ -135,7 +136,8 @@ def _http_error(response: httpx.Response) -> str:
     return f"HTTP {status}：{hint}"
 
 
-def _completion(env: dict[str, str], payload: dict, timeout: float) -> dict:
+def _completion(env: dict[str, str], payload: dict, timeout: float) -> tuple[dict, dict]:
+    started = perf_counter()
     try:
         response = httpx.post(
             env["LLM_BASE_URL"].rstrip("/") + "/chat/completions",
@@ -154,12 +156,19 @@ def _completion(env: dict[str, str], payload: dict, timeout: float) -> dict:
         raise ModelServiceError("请求失败，请检查服务地址和 API 密钥格式。") from None
 
     try:
-        message = response.json()["choices"][0]["message"]
+        body = response.json()
+        message = body["choices"][0]["message"]
     except (ValueError, KeyError, IndexError, TypeError):
         message = None
     if not isinstance(message, dict) or not ("content" in message or "reasoning_content" in message):
         raise ModelServiceError("服务响应格式无法识别，请确认接口兼容 Chat Completions。")
-    return message
+    usage = body.get("usage")
+    tokens = usage.get("total_tokens") if isinstance(usage, dict) else None
+    return message, {
+        "model": env["LLM_MODEL"],
+        "elapsed_ms": round((perf_counter() - started) * 1000),
+        "total_tokens": tokens if type(tokens) is int and tokens >= 0 else None,
+    }
 
 
 def check_connection(timeout: float = 5.0) -> tuple[str, str]:
@@ -177,8 +186,8 @@ def check_connection(timeout: float = 5.0) -> tuple[str, str]:
     return "connected", "模型服务连接成功。"
 
 
-def chat(system: str, user: str, timeout: float = 40.0) -> str:
-    message = _completion(_load_env(), {
+def chat(system: str, user: str, timeout: float = 40.0) -> tuple[str, dict]:
+    message, metadata = _completion(_load_env(), {
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": user},
@@ -188,4 +197,4 @@ def chat(system: str, user: str, timeout: float = 40.0) -> str:
     content = message.get("content")
     if not isinstance(content, str) or not content.strip():
         raise ModelServiceError("模型未返回解读正文，请稍后重试。")
-    return content.strip()
+    return content.strip(), metadata

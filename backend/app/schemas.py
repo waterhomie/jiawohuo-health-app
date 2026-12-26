@@ -54,12 +54,17 @@ class EstimateOut(BaseModel):
 
 
 class InterpretIn(BaseModel):
-    category: Category
+    category: Category | Literal["overview"]
     date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    days: int = Field(default=7, ge=1, le=92)
 
 
 class InterpretOut(BaseModel):
     text: str
+    observation: str | None = None
+    model: str | None = None
+    elapsed_ms: int | None = None
+    total_tokens: int | None = None
     basis: list[str]
     suggestion: str
     mock: bool = True
