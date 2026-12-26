@@ -463,14 +463,20 @@ def overview(
             (start, end_date.isoformat()),
         ).fetchall()
     records = [_record_model(r) for r in rows]
+    categories = {
+        cat: stats.trend(
+            [r for r in records if r.category == cat and not (cat == "diet" and r.kind == "weight")], days, end_date, stats.UNIT[cat]
+        )
+        for cat in ("diet", "exercise", "sleep")
+    }
+    extra_steps = None
+    if any(item["unit"] == "步" for item in categories["exercise"]["other_units"]):
+        steps = [r for r in records if r.category == "exercise" and r.unit == "步"]
+        extra_steps = stats.trend(steps, days, end_date, "步")
     return {
         "start": start,
         "end": end_date.isoformat(),
         "days": days,
-        "categories": {
-            cat: stats.trend(
-                [r for r in records if r.category == cat and not (cat == "diet" and r.kind == "weight")], days, end_date, stats.UNIT[cat]
-            )
-            for cat in ("diet", "exercise", "sleep")
-        },
+        "categories": categories,
+        "extra_steps": extra_steps,
     }

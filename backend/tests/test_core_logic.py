@@ -38,6 +38,20 @@ class TrendTests(unittest.TestCase):
         self.assertEqual(result["missing"], ["2026-11-19", "2026-11-21"])
         self.assertEqual(result["other_units"], [{"unit": "步", "total": 2400}])
 
+    def test_mixed_exercise_counts_each_date_once_and_keeps_minutes_separate(self):
+        steps = [record(occurred_at=f"2026-11-{day}T08:00:00", value=6000, unit="步") for day in range(16, 22)]
+        end = date(2026, 11, 21)
+        self.assertEqual(stats.trend([], 7, end, "分钟")["all_recorded_days"], 0)
+        self.assertEqual(stats.trend(steps, 7, end, "分钟")["all_recorded_days"], 6)
+        mixed = stats.trend([*steps, record(value=30)], 7, end, "分钟")
+        self.assertEqual(mixed["all_recorded_days"], 6)
+        self.assertEqual(mixed["recorded_days"], 1)
+        self.assertEqual(mixed["total"], 30)
+        self.assertEqual(mixed["other_units"], [{"unit": "步", "total": 36000}])
+        facts = advisor._facts("exercise", [], mixed, Goals())
+        self.assertIn("6/7 天有运动记录", facts)
+        self.assertIn("36000", facts)
+
     def test_uses_most_common_unit_when_default_unit_absent(self):
         result = stats.trend([
             record(value=3000, unit="步"), record(value=12, unit="步"),
@@ -159,10 +173,10 @@ class AdviceTests(unittest.TestCase):
         self.assertNotIn("分钟", steps_only["text"])
 
     def test_zero_values_are_visible_and_empty_advice_does_not_claim_unobserved_facts(self):
-        zero = record(value=0, unit="kcal")
+        zero = record(category="diet", value=0, unit="kcal")
         self.assertIn("0 kcal", mock.build("diet", [zero])["basis"][0])
-        self.assertIn("0 kcal", advisor._facts(
-            "diet", [zero], {"total": 0, "unit": "kcal", "recorded_days": 1, "missing": [], "other_units": []}, Goals()))
+        trend = stats.trend([zero], 7, date(2026, 11, 21), "kcal")
+        self.assertIn("0 kcal", advisor._facts("diet", [zero], trend, Goals()))
         empty = mock.build("sleep", [])
         self.assertNotIn("右下角", empty["suggestion"])
         self.assertIn("所选日期还没有睡眠记录", empty["text"])
@@ -175,7 +189,7 @@ class AdviceTests(unittest.TestCase):
                 Goals(**{field: -1})
 
     def test_malformed_model_responses_fall_back_and_valid_json_is_accepted(self):
-        trend = {"total": 0, "unit": "kcal", "recorded_days": 0, "missing": [], "other_units": []}
+        trend = stats.trend([], 7, date(2026, 11, 21), "kcal")
         for raw in ("not json", "[]", "null", '{"text": 4, "suggestion": "ok"}', '{"text": "", "suggestion": "ok"}'):
             with self.subTest(raw=raw), patch("app.advisor.llm.configured", return_value=True), patch(
                 "app.advisor.llm.chat", return_value=raw
@@ -398,6 +412,15 @@ class WeightRecordTests(unittest.TestCase):
                     self.assertEqual(regular["unit"], "分钟")
                     self.assertEqual(regular["days"][1]["total"], 45)
                     self.assertEqual(regular["other_units"], [{"unit": "步", "total": 3900.0}])
+
+                    summary = client.get("/api/overview?days=4&end=2026-11-22").json()
+                    self.assertEqual(summary["categories"]["exercise"]["all_recorded_days"], 3)
+                    self.assertEqual(summary["extra_steps"]["days"], steps["days"])
+                    self.assertEqual(summary["extra_steps"]["recorded_days"], 2)
+                    single = client.get("/api/overview?days=1&end=2026-11-19").json()
+                    self.assertEqual(single["categories"]["exercise"]["unit"], "步")
+                    self.assertEqual(single["categories"]["exercise"]["all_recorded_days"], 1)
+                    self.assertIsNone(single["extra_steps"])
 
     def test_weight_validation_history_edit_and_food_aggregates(self):
         with TemporaryDirectory() as temp_dir:

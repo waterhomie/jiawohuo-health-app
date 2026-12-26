@@ -5,20 +5,19 @@ import type { Interpret } from "../api";
 export function AdviceCard({ result }: { result: Interpret }) {
   return (
     <Card className="gap-2 border-l-2 border-l-primary p-4">
-      {result.mock && (
-        <Badge variant="secondary" className="w-fit">
-          示例
-        </Badge>
-      )}
+      <Badge variant="secondary" className="w-fit">
+        {result.mock ? "本地示例 · 非 AI 生成" : "AI 生成"}
+      </Badge>
       <p className="text-sm leading-relaxed">{result.text}</p>
-      {result.basis.length > 0 && (
-        <ul className="list-disc space-y-1 pl-5 text-xs text-muted-foreground">
-          {result.basis.map((b) => (
-            <li key={b}>{b}</li>
-          ))}
-        </ul>
-      )}
       <p className="text-sm leading-relaxed text-primary">{result.suggestion}</p>
+      {result.basis.length > 0 && (
+        <details className="text-xs text-muted-foreground">
+          <summary className="cursor-pointer py-2">查看当日依据（{result.basis.length} 条）</summary>
+          <ul className="max-h-48 list-disc space-y-1 overflow-y-auto pl-5">
+            {result.basis.map((b, index) => <li key={index}>{b}</li>)}
+          </ul>
+        </details>
+      )}
     </Card>
   );
 }

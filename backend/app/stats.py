@@ -26,15 +26,18 @@ def trend(records: list[Record], days: int, end: date, default_unit: str = "") -
         d = (start + timedelta(days=i)).isoformat()
         buckets[d] = {"date": d, "total": 0.0, "count": 0}
     others: dict[str, float] = {}
+    recorded_dates: set[str] = set()
     for r in records:
         unit = r.unit or default_unit
         day = r.occurred_at[:10]
+        if day not in buckets:
+            continue
+        recorded_dates.add(day)
         if unit != primary:
             others[unit] = others.get(unit, 0) + (r.value or 0)
             continue
-        if day in buckets:
-            buckets[day]["total"] += r.value or 0
-            buckets[day]["count"] += 1
+        buckets[day]["total"] += r.value or 0
+        buckets[day]["count"] += 1
 
     days_list = list(buckets.values())
     return {
@@ -43,6 +46,7 @@ def trend(records: list[Record], days: int, end: date, default_unit: str = "") -
         "missing": [d["date"] for d in days_list if d["count"] == 0],
         "total": sum(d["total"] for d in days_list),
         "recorded_days": sum(1 for d in days_list if d["count"] > 0),
+        "all_recorded_days": len(recorded_dates),
         "other_units": [{"unit": u, "total": round(t, 1)} for u, t in others.items()],
     }
 

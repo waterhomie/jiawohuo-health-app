@@ -381,6 +381,7 @@
 .journal-section-heading > span, .journal-period-range { color: var(--muted-foreground); font-size: .8rem; }
 .journal-period-range { display: block; margin-top: .15rem; font-variant-numeric: tabular-nums; }
 .journal-insights { gap: .8rem; }
+.journal-insights:empty { display: none; }
 
 .journal-panel,
 .journal-overview-empty,
@@ -586,6 +587,7 @@
   .journal-quick-grid button { min-height: 5.35rem; padding-inline: 1.15rem; }
   .journal-overview { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
   .journal-detail-grid { grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 1.5rem; }
+  .journal-records { grid-area: 1 / 1; }
   .journal-empty { min-height: 13.5rem; align-content: center; }
 }
 

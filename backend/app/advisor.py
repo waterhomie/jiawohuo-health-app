@@ -26,8 +26,8 @@ def _facts(category: Category, records: list[Record], trend: dict, goals: Goals)
         lines.append("今日记录：无")
 
     lines.append(
-        f"近 7 天：合计 {round(trend['total'], 1)} {trend['unit']}，{trend['recorded_days']}/7 天有记录，"
-        f"缺失 {len(trend['missing'])} 天"
+        f"近 7 天：{trend['all_recorded_days']}/7 天有{LABEL[category]}记录，"
+        f"其中 {trend['recorded_days']} 天记录了以{trend['unit']}计的数值，合计 {round(trend['total'], 1)} {trend['unit']}。"
     )
     for other in trend.get("other_units", []):
         lines.append(f"另有 {round(other['total'], 1)} {other['unit']}（单位不同，不能与上面相加）")

@@ -45,7 +45,7 @@ export function MiniBars({
   return (
     <div className="flex h-6 flex-1 items-stretch gap-0.5">
       {days.map((d, index) => {
-        const key = `${category}:${d.date}`;
+        const key = `${category}:${unit}:${d.date}`;
         const active = activeKey === key;
         return (
           <div key={d.date} className="relative flex min-w-0 max-w-4 flex-1">
