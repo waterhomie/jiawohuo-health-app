@@ -41,6 +41,7 @@ export function GoalsSheet({
   const [configMessage, setConfigMessage] = useState("");
   const [savingConfig, setSavingConfig] = useState(false);
   const [checkingModel, setCheckingModel] = useState(false);
+  const modelChanged = modelConfig && (modelBaseUrl !== modelConfig.base_url || modelName !== modelConfig.model || Boolean(modelKey) || clearKey);
 
   useEffect(() => {
     if (!open) return;
@@ -55,6 +56,7 @@ export function GoalsSheet({
     if (!open) return;
     setModelKey("");
     setClearKey(false);
+    setModelCheck(null);
     setConfigMessage("");
     getModelConfig()
       .then((config) => {
@@ -68,6 +70,7 @@ export function GoalsSheet({
   async function saveModelSettings() {
     setSavingConfig(true);
     setConfigMessage("");
+    setModelCheck(null);
     try {
       const saved = await saveModelConfig({
         base_url: modelBaseUrl,
@@ -76,6 +79,8 @@ export function GoalsSheet({
         clear_api_key: clearKey,
       });
       setModelConfig(saved);
+      setModelBaseUrl(saved.base_url);
+      setModelName(saved.model);
       setModelKey("");
       setClearKey(false);
       setConfigMessage("模型配置已保存。");
@@ -141,7 +146,7 @@ export function GoalsSheet({
           <ErrorNotice message={error} />
           <Button type="submit" disabled={saving}>{saving ? "保存中…" : "保存目标"}</Button>
         </form>
-        <section className="mt-6 grid gap-3 border-t pt-4">
+        <section className="mt-6 grid gap-3 border-t pt-4" onChange={() => { setModelCheck(null); setConfigMessage(""); }}>
           <div className="journal-label-row">
             <h3 className="font-semibold">模型服务</h3>
             <InfoPopover label="模型配置说明">
@@ -153,8 +158,9 @@ export function GoalsSheet({
             <Input id="llm-base-url" type="url" value={modelBaseUrl} onChange={(event) => setModelBaseUrl(event.target.value)} placeholder="https://api.example.com/v1" />
           </div>
           <div className="grid gap-2">
-            <Label htmlFor="llm-model">模型名称</Label>
-            <Input id="llm-model" value={modelName} onChange={(event) => setModelName(event.target.value)} placeholder="模型 ID" />
+            <Label htmlFor="llm-model">模型 ID</Label>
+            <Input id="llm-model" value={modelName} onChange={(event) => setModelName(event.target.value)} placeholder="填写 API 文档中的 model 值" />
+            <p className="text-xs text-muted-foreground">填写服务商 API 文档中的 model 值，不是模型版本展示名。</p>
           </div>
           <div className="grid gap-2">
             <Label htmlFor="llm-key">API 密钥</Label>
@@ -176,32 +182,37 @@ export function GoalsSheet({
               后端环境变量 {modelConfig.environment_overrides.join("、")} 优先于页面配置；环境变量存在时需先在启动环境中修改它。
             </p>
           ) : null}
-          <Button type="button" disabled={savingConfig || !modelBaseUrl.trim() || !modelName.trim()} onClick={saveModelSettings}>
+          <Button type="button" disabled={savingConfig || checkingModel || !modelBaseUrl.trim() || !modelName.trim()} onClick={saveModelSettings}>
             {savingConfig ? "保存中…" : "保存模型配置"}
           </Button>
           {configMessage && <p role="status" className="text-xs text-muted-foreground">{configMessage}</p>}
           <div className="grid gap-2 border-t pt-3">
             <div className="journal-label-row">
               <Button
-              type="button"
-              variant="outline"
-              disabled={checkingModel}
-              onClick={async () => {
-                setCheckingModel(true);
-                try {
-                  setModelCheck(await checkModelConnection());
-                } catch {
-                  setModelCheck({ status: "failed", message: "连接检查失败。" });
-                } finally {
-                  setCheckingModel(false);
-                }
-              }}
-            >
+                type="button"
+                variant="outline"
+                disabled={checkingModel || savingConfig || Boolean(modelChanged)}
+                onClick={async () => {
+                  setModelCheck(null);
+                  setCheckingModel(true);
+                  try {
+                    setModelCheck(await checkModelConnection());
+                  } catch (error) {
+                    setModelCheck({ status: "failed", message: `连接检查失败：${errorMessage(error)}` });
+                  } finally {
+                    setCheckingModel(false);
+                  }
+                }}
+              >
                 {checkingModel ? "检查中…" : "检查模型连接"}
               </Button>
               <InfoPopover label="连接检查说明">检查会发送一条测试消息，可能产生费用。测试消息不包含健康记录。</InfoPopover>
             </div>
-            {modelCheck && <p role="status" className="text-xs text-muted-foreground">{modelCheck.message}</p>}
+            {modelChanged ? (
+              <p role="status" className="text-xs text-muted-foreground">请先保存修改，再检查模型连接。</p>
+            ) : modelCheck && (
+              <p role="status" className={modelCheck.status === "failed" ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>{modelCheck.message}</p>
+            )}
           </div>
         </section>
         <section className="mt-4 grid gap-2 border-t pt-4">

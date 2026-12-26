@@ -78,6 +78,7 @@ export type Interpret = {
   basis: string[];
   suggestion: string;
   mock: boolean;
+  fallback_reason: string | null;
 };
 
 async function read<T>(res: Response): Promise<T> {

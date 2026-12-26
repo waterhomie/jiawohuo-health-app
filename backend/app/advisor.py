@@ -48,7 +48,10 @@ def build(category: Category, records: list[Record], trend: dict, goals: Goals) 
         basis.append(f"{r.occurred_at[11:16]} {r.note or LABEL[category]} {value}".strip())
 
     if llm.configured():
-        raw = llm.chat(SYSTEM, _facts(category, records, trend, goals))
+        try:
+            raw = llm.chat(SYSTEM, _facts(category, records, trend, goals))
+        except llm.ModelServiceError as exc:
+            return {**mock.build(category, records, goals), "fallback_reason": str(exc)}
         if raw:
             cleaned = raw.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
             try:
@@ -66,5 +69,7 @@ def build(category: Category, records: list[Record], trend: dict, goals: Goals) 
             except json.JSONDecodeError:
                 pass
 
-    # 未配置、调用失败或返回格式不对：明确标注为示例
-    return mock.build(category, records, goals)
+        reason = "模型返回的内容不符合解读格式，请重新生成。"
+    else:
+        reason = "尚未配置模型服务，请在设置中填写模型 ID 和 API 密钥。"
+    return {**mock.build(category, records, goals), "fallback_reason": reason}

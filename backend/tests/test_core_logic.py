@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory, gettempdir
 from unittest.mock import patch
 import zipfile
 
+import httpx
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
@@ -587,6 +588,41 @@ class ResetAndModelEndpointTests(unittest.TestCase):
                         "target_weight_kg": None, "target_sleep_hours": None,
                         "target_exercise_minutes": None,
                     })
+
+    def test_connection_errors_give_safe_actionable_hints(self):
+        secret = "synthetic-secret-not-for-display"
+        config = {"LLM_API_KEY": secret, "LLM_BASE_URL": "https://model.example", "LLM_MODEL": "sample"}
+        request = httpx.Request("POST", "https://model.example/chat/completions")
+        for status, code, hint in [
+            (400, "model_not_found", "模型 ID"), (401, "", "API 密钥"), (402, "", "余额"),
+            (403, "", "权限"), (404, "", "基础地址"), (422, "", "请求参数"),
+            (429, "", "频繁"), (429, "insufficient_quota", "额度"), (503, "", "稍后重试"),
+        ]:
+            response = httpx.Response(status, request=request, json={"error": {"code": code, "message": secret}})
+            with self.subTest(status=status, code=code), patch.object(llm, "_load_env", return_value=config), patch(
+                "app.llm.httpx.post", return_value=response
+            ):
+                state, message = llm.check_connection()
+                self.assertEqual(state, "failed")
+                self.assertIn(str(status), message)
+                self.assertIn(hint, message)
+                self.assertNotIn(secret, message)
+                result = advisor.build("exercise", [], stats.trend([], 7, date(2026, 11, 21), "分钟"), Goals())
+                self.assertTrue(result["mock"])
+                self.assertEqual(result["fallback_reason"], message)
+
+    def test_connection_distinguishes_network_timeout_and_bad_response(self):
+        config = {"LLM_API_KEY": "sample", "LLM_BASE_URL": "https://model.example", "LLM_MODEL": "sample"}
+        with patch.object(llm, "_load_env", return_value=config):
+            for exc, hint in [(httpx.ReadTimeout("private"), "超时"), (httpx.ConnectError("private"), "网络")]:
+                with patch("app.llm.httpx.post", side_effect=exc):
+                    state, message = llm.check_connection()
+                    self.assertEqual(state, "failed")
+                    self.assertIn(hint, message)
+                    self.assertNotIn("private", message)
+            response = httpx.Response(200, request=httpx.Request("POST", config["LLM_BASE_URL"]), text="<html>private")
+            with patch("app.llm.httpx.post", return_value=response):
+                self.assertIn("响应格式", llm.check_connection()[1])
 
     def test_model_check_is_sanitized_and_does_not_require_live_credentials(self):
         with patch("app.llm._load_env", return_value={}):

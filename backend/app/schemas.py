@@ -63,6 +63,7 @@ class InterpretOut(BaseModel):
     basis: list[str]
     suggestion: str
     mock: bool = True
+    fallback_reason: str | None = None
 
 
 class ImportIn(BaseModel):

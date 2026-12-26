@@ -8,6 +8,9 @@ export function AdviceCard({ result }: { result: Interpret }) {
       <Badge variant="secondary" className="w-fit">
         {result.mock ? "本地示例 · 非 AI 生成" : "AI 生成"}
       </Badge>
+      {result.mock && result.fallback_reason && (
+        <p role="status" className="text-xs text-muted-foreground">{result.fallback_reason}</p>
+      )}
       <p className="text-sm leading-relaxed">{result.text}</p>
       <p className="text-sm leading-relaxed text-primary">{result.suggestion}</p>
       {result.basis.length > 0 && (

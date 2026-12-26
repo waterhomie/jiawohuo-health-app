@@ -95,57 +95,97 @@ def configured() -> bool:
     return all(env.get(k) for k in ("LLM_API_KEY", "LLM_BASE_URL", "LLM_MODEL"))
 
 
-def check_connection(timeout: float = 5.0) -> tuple[str, str]:
-    """Deliberate provider ping; never sends health data or returns provider details/secrets."""
-    env = _load_env()
-    required = ("LLM_API_KEY", "LLM_BASE_URL", "LLM_MODEL")
-    if not all(env.get(key) for key in required):
-        return "not_configured", "尚未配置模型服务；未发送请求。"
-    url = env["LLM_BASE_URL"].rstrip("/") + "/chat/completions"
+class ModelServiceError(Exception):
+    """Only fixed, user-safe diagnostics may cross the provider boundary."""
+
+
+def _http_error(response: httpx.Response) -> str:
+    status = response.status_code
     try:
-        response = httpx.post(
-            url,
-            headers={"Authorization": f"Bearer {env['LLM_API_KEY']}"},
-            json={
-                "model": env["LLM_MODEL"],
-                "messages": [{"role": "user", "content": "Reply with OK."}],
-                "max_tokens": 4,
-                "temperature": 0,
-            },
-            timeout=timeout,
-        )
-        response.raise_for_status()
         body = response.json()
-        if not isinstance(body, dict) or not body.get("choices"):
-            return "failed", "服务响应格式无法识别。"
-        return "connected", "模型服务连接成功。"
-    except httpx.TimeoutException:
-        return "failed", "模型服务连接超时。"
-    except Exception:
-        return "failed", "模型服务暂时无法连接；请检查本机配置。"
+    except ValueError:
+        body = None
+    error = body.get("error") if isinstance(body, dict) else None
+    error = error if isinstance(error, dict) else {}
+    code = str(error.get("code") or error.get("type")).lower()
+    message = str(error.get("message", "")).lower()
+    if status == 401:
+        hint = "身份验证失败，请检查 API 密钥是否有效、是否属于当前服务商。"
+    elif status == 402 or code in ("insufficient_quota", "insufficient_balance"):
+        hint = "账户余额或可用额度不足，请检查服务商的用量和账单。"
+    elif status == 403:
+        hint = "服务拒绝访问，请检查账号和密钥的模型访问权限。"
+    elif status in (400, 404, 422) and (
+        code in ("model_not_found", "invalid_model", "model_not_exist") or error.get("param") == "model"
+        or any(term in message for term in ("model not exist", "model not found", "invalid model", "模型不存在"))
+    ):
+        hint = "模型不可用，请填写服务商文档中的模型 ID，而不是版本展示名，并核对访问权限。"
+    elif status in (404, 405):
+        hint = "找不到接口或模型，请核对基础地址和模型 ID。地址无需填写 /chat/completions。"
+    elif status in (400, 422):
+        hint = "请求参数不被接受，请核对模型 ID 及服务是否兼容 Chat Completions。"
+    elif status == 429:
+        hint = "请求过于频繁，请稍后重试或检查服务商的限流设置。"
+    elif status in (408, 504):
+        hint = "服务响应超时，请稍后重试。"
+    elif status >= 500:
+        hint = "模型服务暂时异常，请稍后重试。"
+    else:
+        hint = "请求未成功，请检查服务基础地址和接口兼容性。"
+    return f"HTTP {status}：{hint}"
 
 
-def chat(system: str, user: str, timeout: float = 40.0) -> str | None:
-    """成功返回文本，未配置或失败返回 None（调用方负责降级）。"""
-    env = _load_env()
-    if not all(env.get(k) for k in ("LLM_API_KEY", "LLM_BASE_URL", "LLM_MODEL")):
-        return None
-    url = env["LLM_BASE_URL"].rstrip("/") + "/chat/completions"
+def _completion(env: dict[str, str], payload: dict, timeout: float) -> dict:
     try:
         response = httpx.post(
-            url,
+            env["LLM_BASE_URL"].rstrip("/") + "/chat/completions",
             headers={"Authorization": f"Bearer {env['LLM_API_KEY']}"},
-            json={
-                "model": env["LLM_MODEL"],
-                "messages": [
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": user},
-                ],
-                "temperature": 0.3,
-            },
+            json={"model": env["LLM_MODEL"], **payload},
             timeout=timeout,
         )
         response.raise_for_status()
-        return response.json()["choices"][0]["message"]["content"].strip()
+    except httpx.HTTPStatusError as exc:
+        raise ModelServiceError(_http_error(exc.response)) from None
+    except httpx.TimeoutException:
+        raise ModelServiceError("模型服务连接超时，请检查网络或稍后重试。") from None
+    except httpx.RequestError:
+        raise ModelServiceError("无法连接模型服务，请检查基础地址、网络、代理和证书。") from None
     except Exception:
-        return None
+        raise ModelServiceError("请求失败，请检查服务地址和 API 密钥格式。") from None
+
+    try:
+        message = response.json()["choices"][0]["message"]
+    except (ValueError, KeyError, IndexError, TypeError):
+        message = None
+    if not isinstance(message, dict) or not ("content" in message or "reasoning_content" in message):
+        raise ModelServiceError("服务响应格式无法识别，请确认接口兼容 Chat Completions。")
+    return message
+
+
+def check_connection(timeout: float = 5.0) -> tuple[str, str]:
+    env = _load_env()
+    if not all(env.get(key) for key in ("LLM_API_KEY", "LLM_BASE_URL", "LLM_MODEL")):
+        return "not_configured", "请先配置服务基础地址、模型 ID 和 API 密钥。未发送请求。"
+    try:
+        _completion(env, {
+            "messages": [{"role": "user", "content": "Reply with OK."}],
+            "max_tokens": 4,
+            "temperature": 0,
+        }, timeout)
+    except ModelServiceError as exc:
+        return "failed", str(exc)
+    return "connected", "模型服务连接成功。"
+
+
+def chat(system: str, user: str, timeout: float = 40.0) -> str:
+    message = _completion(_load_env(), {
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+        "temperature": 0.3,
+    }, timeout)
+    content = message.get("content")
+    if not isinstance(content, str) or not content.strip():
+        raise ModelServiceError("模型未返回解读正文，请稍后重试。")
+    return content.strip()
