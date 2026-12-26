@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { ChartNoAxesCombined, ChevronRight, Plus } from "lucide-react";
+import { ChartNoAxesCombined, ChevronRight, Plus, Sparkles } from "lucide-react";
+import { stepScaleMax } from "@/lib/chartScale";
 import { Button } from "@/components/ui/button";
 import { LoadingState } from "@/components/Feedback";
 import { RecordItem } from "@/components/RecordItem";
@@ -74,18 +75,31 @@ export function OverviewPanel({
               {TABS.filter((tab) => summary.categories[tab.key].recorded_days > 0).map((tab) => {
                 const Icon = ICONS[tab.key];
                 const data = summary.categories[tab.key];
-                const max = scaleMaxFor(tab.key, goals, data.days.map((day) => day.total));
+                const series = tab.key === "exercise" && summary.extra_steps ? [data, summary.extra_steps] : [data];
+                const hasRecent = series.some((item) => item.days.slice(-7).some((day) => day.count > 0));
                 return (
                   <div key={tab.key} data-category={tab.key}>
-                    <button className="journal-overview-link" type="button" onClick={() => onOpenCategory(tab.key)} aria-label={`查看${tab.label}记录`}>
-                      <span className="journal-quick-icon"><Icon className="size-4" aria-hidden="true" /></span>
-                      <strong>{tab.label}</strong>
-                      <ChevronRight className="size-4" aria-hidden="true" />
+                    <button className="grid gap-1 text-left" type="button" onClick={() => onOpenCategory(tab.key)}>
+                      <span className="journal-overview-link">
+                        <span className="journal-quick-icon"><Icon className="size-4" aria-hidden="true" /></span>
+                        <strong>{tab.label}</strong>
+                        <ChevronRight className="size-4" aria-hidden="true" />
+                      </span>
+                      <span className="text-xs text-muted-foreground">{data.all_recorded_days} 天有记录</span>
+                      {hasRecent && <span className="flex items-center gap-1 text-xs text-primary"><Sparkles className="size-3.5" aria-hidden="true" />AI 解读</span>}
                     </button>
-                    <div className="min-w-0">
-                      <MiniBars days={data.days} today={selectedDate} scaleMax={max} unit={data.unit}
-                        category={tab.key} activeKey={hoveredBar} onHoveredKeyChange={setHoveredBar} />
-                      <p>{data.recorded_days} 天有记录</p>
+                    <div className="min-w-0 space-y-2">
+                      {series.map((item) => {
+                        const values = item.days.map((day) => day.total);
+                        const max = item.unit === "步" ? stepScaleMax(values) : scaleMaxFor(tab.key, goals, values);
+                        return (
+                          <div key={item.unit} className="space-y-1">
+                            <MiniBars days={item.days} today={selectedDate} scaleMax={max} unit={item.unit}
+                              category={tab.key} activeKey={hoveredBar} onHoveredKeyChange={setHoveredBar} />
+                            <p>{item.total.toLocaleString("zh-CN", { maximumFractionDigits: 2 })} {item.unit}{series.length > 1 && ` · ${item.recorded_days} 天`}</p>
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 );

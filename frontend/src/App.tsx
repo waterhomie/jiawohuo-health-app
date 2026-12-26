@@ -275,7 +275,8 @@ export default function App() {
   }
 
   const hasSteps = Boolean(categoryData?.steps?.recorded_days);
-  const hasTrend = categoryData && (categoryData.trend.recorded_days > 0 || hasSteps);
+  const hasTrend = categoryData && categoryData.trend.all_recorded_days > 0;
+  const showHeaderAdd = !categoryData || categoryData.records.length > 0 || hasTrend;
   const showMainTrend = categoryData && categoryData.trend.recorded_days > 0 &&
     !(hasSteps && categoryData.trend.unit === categoryData.steps?.unit);
 
@@ -295,8 +296,8 @@ export default function App() {
           ))}
         </nav>
         <div className="journal-tools">
-          <Button variant="ghost" aria-label="导入记录" title="导入记录" onClick={() => setImportOpen(true)}><ArrowUpFromLine /><span>导入</span></Button>
-          <Button variant="ghost" aria-label="导出记录" title="导出记录" onClick={() => setExportOpen(true)}><ArrowDownToLine /><span>导出</span></Button>
+          <Button variant="ghost" aria-label="导入记录" title="导入记录" onClick={() => setImportOpen(true)}><ArrowDownToLine /><span>导入</span></Button>
+          <Button variant="ghost" aria-label="导出记录" title="导出记录" onClick={() => setExportOpen(true)}><ArrowUpFromLine /><span>导出</span></Button>
           <Button variant="ghost" aria-label="设置" title="设置" onClick={() => { setSheetError(""); setGoalsOpen(true); }}><Settings /><span>设置</span></Button>
         </div>
       </aside>
@@ -328,7 +329,7 @@ export default function App() {
               setActionError("");
               setConfirmDelete(null);
             }}>今天</Button>}
-            {current && (!categoryData || categoryData.records.length > 0) && <Button className="journal-primary" onClick={() => openRecord(current.key)}><Plus />{current.action}</Button>}
+            {current && showHeaderAdd && <Button className="journal-primary" onClick={() => openRecord(current.key)}><Plus />{current.action}</Button>}
           </div>
         </header>
 
@@ -366,30 +367,6 @@ export default function App() {
           />
         ) : current && (
           <div className="journal-detail-grid">
-            <section aria-labelledby="records-title" className="journal-records">
-              <div className="journal-section-heading">
-                <h2 id="records-title">{dateLabel}的记录</h2>
-                {categoryData && categoryData.records.length > 0 && <span>{categoryData.records.length} 条记录</span>}
-              </div>
-              {!activeView && <LoadingState label="正在读取记录…" />}
-              {categoryData && (categoryData.records.length ? (
-                <div className="grid gap-2.5">
-                  {categoryData.records.map((record) => <RecordItem
-                    key={record.id} record={record} confirming={confirmDelete === record.id}
-                    deleting={deleting} deleteError={actionError}
-                    onEdit={() => openEdit(record)} onDelete={() => void remove(record)}
-                    onCancelDelete={() => { setConfirmDelete(null); setActionError(""); }}
-                  />)}
-                </div>
-              ) : (
-                <div className="journal-empty">
-                  <span className="journal-quick-icon"><CategoryIcon className="size-6" aria-hidden="true" /></span>
-                  <h3>{dateLabel}还没有{current.label}记录</h3>
-                  <Button className="journal-primary" onClick={() => openRecord(current.key)}><Plus />{current.action}</Button>
-                </div>
-              ))}
-            </section>
-
             <div className="journal-insights">
               {page === "exercise" && (runStart != null || date === todayDate) && (
                 <div className="journal-panel">
@@ -401,6 +378,23 @@ export default function App() {
                   </div>
                   {runError && <div className="mt-3"><ErrorNotice message={runError} /></div>}
                 </div>
+              )}
+
+              {categoryData && hasTrend && (
+                <section aria-labelledby="advice-title" className="journal-panel">
+                  <div className="journal-section-heading">
+                    <div className="flex items-center gap-1">
+                      <h2 id="advice-title" className="journal-panel-title"><Sparkles aria-hidden="true" />AI 解读</h2>
+                      <InfoPopover label="记录解读说明">生成时会结合所选日期的记录、近 7 天汇总和目标。配置外部模型后，相关数据会发送给该服务，可能产生费用。未连接模型时展示本地示例。</InfoPopover>
+                    </div>
+                    <Button className="journal-primary" onClick={() => void ask()} disabled={Boolean(activeAdvice && !activeAdvice.result && !activeAdvice.error)}>
+                      {activeAdvice?.result ? "重新生成" : activeAdvice && !activeAdvice.error ? "生成中…" : "生成解读"}
+                    </Button>
+                  </div>
+                  <p className="mt-1 text-xs text-muted-foreground">近 7 天有 {categoryData.trend.all_recorded_days} 天记录了{current.label}</p>
+                  {activeAdvice?.error && <div className="mt-3"><ErrorNotice message={activeAdvice.error} /></div>}
+                  {activeAdvice?.result && <div className="journal-reveal mt-3"><AdviceCard result={activeAdvice.result} /></div>}
+                </section>
               )}
 
               {categoryData && hasTrend && (
@@ -422,28 +416,36 @@ export default function App() {
                 </section>
               )}
 
-              {hasTrend && (
-                <section aria-labelledby="advice-title" className="journal-panel">
-                  <div className="journal-section-heading">
-                    <div className="flex items-center gap-1">
-                      <h2 id="advice-title" className="journal-panel-title"><Sparkles aria-hidden="true" />记录解读</h2>
-                      <InfoPopover label="记录解读说明">解读使用所选日期及近 7 天的记录。配置外部模型后，相关记录会发送给该服务，可能产生费用。</InfoPopover>
-                    </div>
-                    <Button variant="outline" className="journal-utility" onClick={() => void ask()} disabled={Boolean(activeAdvice && !activeAdvice.result && !activeAdvice.error)}>
-                      {activeAdvice?.result ? "重新生成" : activeAdvice && !activeAdvice.error ? "生成中…" : "生成解读"}
-                    </Button>
-                  </div>
-                  {activeAdvice?.error && <div className="mt-3"><ErrorNotice message={activeAdvice.error} /></div>}
-                  {activeAdvice?.result && <div className="journal-reveal mt-3"><AdviceCard result={activeAdvice.result} /></div>}
-                </section>
-              )}
-
               {page === "diet" && (
                 <button type="button" className="journal-secondary-link" onClick={() => openRecord("diet", true)}>
                   记录体重 <ChevronRight className="size-4" aria-hidden="true" />
                 </button>
               )}
             </div>
+
+            <section aria-labelledby="records-title" className="journal-records">
+              <div className="journal-section-heading">
+                <h2 id="records-title">{dateLabel}的记录</h2>
+                {categoryData && categoryData.records.length > 0 && <span>{categoryData.records.length} 条记录</span>}
+              </div>
+              {!activeView && <LoadingState label="正在读取记录…" />}
+              {categoryData && (categoryData.records.length ? (
+                <div className="grid gap-2.5">
+                  {categoryData.records.map((record) => <RecordItem
+                    key={record.id} record={record} confirming={confirmDelete === record.id}
+                    deleting={deleting} deleteError={actionError}
+                    onEdit={() => openEdit(record)} onDelete={() => void remove(record)}
+                    onCancelDelete={() => { setConfirmDelete(null); setActionError(""); }}
+                  />)}
+                </div>
+              ) : (
+                <div className="journal-empty">
+                  <span className="journal-quick-icon"><CategoryIcon className="size-6" aria-hidden="true" /></span>
+                  <h3>{dateLabel}还没有{current.label}记录</h3>
+                  {!showHeaderAdd && <Button className="journal-primary" onClick={() => openRecord(current.key)}><Plus />{current.action}</Button>}
+                </div>
+              ))}
+            </section>
           </div>
         )}
         <footer className="journal-footer">

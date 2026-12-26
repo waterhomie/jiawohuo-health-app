@@ -56,6 +56,7 @@ export type Trend = {
   missing: string[];
   total: number;
   recorded_days: number;
+  all_recorded_days: number;
   other_units: { unit: string; total: number }[];
   rhythm?: {
     samples: number;
@@ -225,7 +226,8 @@ export type Overview = {
   start: string;
   end: string;
   days: number;
-  categories: Record<Category, Trend>;
+  categories: Record<Category, Omit<Trend, "category">>;
+  extra_steps: Omit<Trend, "category"> | null;
 };
 
 export const overview = (days = 7, end?: string) =>
