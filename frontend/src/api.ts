@@ -79,6 +79,7 @@ export type Interpret = {
   model: string | null;
   elapsed_ms: number | null;
   total_tokens: number | null;
+  statistics: string[];
   basis: string[];
   suggestion: string;
   mock: boolean;
