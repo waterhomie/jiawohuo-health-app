@@ -44,6 +44,23 @@ test("missing is a gap, not a measured zero or part of the mean", () => {
   assert.equal(chartGeometry([series[2]], "sleep"), null);
 });
 
+test("compact seven-day charts agree with detail values, gaps, and axes", () => {
+  const week = [3, 0, null, 2, 4, 6, 9].map((value, i) => ({
+    date: `2026-12-${20 + i}`, total: value ?? 0, count: value == null ? 0 : 1,
+  }));
+  for (const metric of ["diet", "exercise", "steps", "sleep"] as const) {
+    const goal = metric === "sleep" ? 7 : null;
+    const preview = chartGeometry(week, metric, goal, true)!;
+    const detail = chartGeometry(week, metric, goal)!;
+    assert.equal(preview.line, metric === "sleep");
+    assert.deepEqual(preview.ticks.map(t => t.value), detail.ticks.map(t => t.value));
+    assert.equal(preview.points[1].y, preview.bottom);
+    assert.equal(preview.points[2].y, null);
+    assert.equal(dayStats(preview.points)?.mean, 4);
+    assert.equal(preview.points.at(-1)?.date, "2026-12-26");
+  }
+});
+
 test("calendar week and rolling seven days do not share the same start", () => {
   assert.deepEqual(overviewDateWindow("2026-12-26", "recent"), { days: 7, start: "2026-12-20", end: "2026-12-26" });
   assert.equal(overviewDateWindow("2026-12-26", "week").start, "2026-12-21");

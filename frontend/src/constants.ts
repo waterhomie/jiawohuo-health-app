@@ -13,9 +13,9 @@ export const TABS = [
 export const ICONS = { diet: Utensils, exercise: Activity, steps: Footprints, sleep: Moon, weight: Scale } as const;
 
 export const EXERCISE_KINDS = [
-  { key: "run", label: "跑步", unit: "分钟" },
-  { key: "walk", label: "步行", unit: "步" },
-  { key: "other", label: "其他", unit: "分钟" },
+  { key: "run", label: "跑步" },
+  { key: "walk", label: "步行" },
+  { key: "other", label: "其他" },
 ] as const;
 
 export const KIND_LABEL: Record<string, string> = {

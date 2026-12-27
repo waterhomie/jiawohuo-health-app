@@ -57,17 +57,26 @@ class InterpretIn(BaseModel):
     category: Category | Literal["overview"]
     date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
     days: int = Field(default=7, ge=1, le=92)
+    priority: Category | None = None
 
 
-class InterpretOut(BaseModel):
+class AdvicePoint(BaseModel):
     text: str
+    suggestion: str
+    evidence: list[str] = Field(default_factory=list)
+
+
+class InterpretOut(AdvicePoint):
+    priority: Category | None = None
+    others: dict[Category, AdvicePoint] = Field(default_factory=dict)
     observation: str | None = None
+    alternative: str | None = None
+    review: str | None = None
     model: str | None = None
     elapsed_ms: int | None = None
     total_tokens: int | None = None
     statistics: list[str] = Field(default_factory=list)
     basis: list[str]
-    suggestion: str
     mock: bool = True
     fallback_reason: str | None = None
 

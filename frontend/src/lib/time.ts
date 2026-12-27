@@ -18,6 +18,23 @@ export function clock(seconds: number): string {
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
+export function calendarMonth(date: string) {
+  const last = new Date(date);
+  last.setUTCMonth(last.getUTCMonth() + 1, 0);
+  const prefix = date.slice(0, 8);
+  const offset = (new Date(`${prefix}01`).getUTCDay() + 6) % 7;
+  const days = Array.from({ length: last.getUTCDate() }, (_, i) => `${prefix}${pad(i + 1)}`);
+  return { offset, days };
+}
+
+export function shiftMonth(date: string, delta: number) {
+  const next = new Date(date);
+  const day = next.getUTCDate();
+  next.setUTCMonth(next.getUTCMonth() + delta + 1, 0);
+  next.setUTCDate(Math.min(day, next.getUTCDate()));
+  return next.toISOString().slice(0, 10);
+}
+
 function isoDate(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }

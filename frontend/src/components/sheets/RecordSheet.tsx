@@ -25,6 +25,7 @@ export function RecordSheet({
   const [value, setValue] = useState("");
   const [time, setTime] = useState(nowTime);
   const [kind, setKind] = useState<(typeof EXERCISE_KINDS)[number]["key"]>("run");
+  const [walkUnit, setWalkUnit] = useState<"步" | "分钟">("步");
   const [weightMode, setWeightMode] = useState(Boolean(initialWeight));
   const [bedtime, setBedtime] = useState("");
   const [wake, setWake] = useState("");
@@ -33,7 +34,7 @@ export function RecordSheet({
   const isWeight = category === "diet" && weightMode;
   const isMeal = category === "diet" && !isWeight;
   const isSleep = category === "sleep";
-  const unit = isWeight ? "kg" : isSleep ? "小时" : isMeal ? "kcal" : EXERCISE_KINDS.find((item) => item.key === kind)!.unit;
+  const unit = isWeight ? "kg" : isSleep ? "小时" : isMeal ? "kcal" : kind === "walk" ? walkUnit : "分钟";
   const dateLabel = new Date(`${date}T12:00:00`).toLocaleDateString("zh-CN", { month: "long", day: "numeric", weekday: "long" });
   const window = bedtime && wake ? sleepWindow(date, bedtime, wake) : null;
 
@@ -95,12 +96,21 @@ export function RecordSheet({
                 {EXERCISE_KINDS.map((item) => (
                   <button key={item.key} type="button" aria-pressed={item.key === kind} disabled={saving} onClick={() => {
                     if (kind === item.key) return;
-                    if (item.unit !== unit) setValue("");
+                    if ((item.key === "walk" ? walkUnit : "分钟") !== unit) setValue("");
                     setValidation("");
                     setKind(item.key);
                   }}>{item.label}</button>
                 ))}
               </div>
+              {kind === "walk" && <div className="journal-segment" role="group" aria-label="步行记录方式">
+                {(["步", "分钟"] as const).map((next) => <button key={next} type="button" disabled={saving}
+                  aria-pressed={walkUnit === next} onClick={() => {
+                    if (next === walkUnit) return;
+                    setValue("");
+                    setValidation("");
+                    setWalkUnit(next);
+                  }}>{next === "步" ? "按步数" : "按时长"}</button>)}
+              </div>}
             </div>
           )}
           {isSleep ? (
