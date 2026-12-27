@@ -73,15 +73,23 @@ export type Estimate = {
   mock: boolean;
 };
 
-export type Interpret = {
+export type AdvicePoint = {
   text: string;
+  suggestion: string;
+  evidence: string[];
+};
+
+export type Interpret = AdvicePoint & {
+  priority: Category | null;
+  others: Partial<Record<Category, AdvicePoint>>;
+  alternative: string | null;
   observation: string | null;
+  review: string | null;
   model: string | null;
   elapsed_ms: number | null;
   total_tokens: number | null;
   statistics: string[];
   basis: string[];
-  suggestion: string;
   mock: boolean;
   fallback_reason: string | null;
 };
@@ -117,11 +125,11 @@ export const deleteRecord = (id: string) =>
     if (!r.ok) return read<never>(r);
   });
 
-export const interpret = (category: Category | "overview", date: string, days: number, mode: "preview" | "send") =>
+export const interpret = (category: Category | "overview", date: string, days: number, mode: "preview" | "send", priority: Category | null) =>
   fetch(mode === "send" ? "/api/interpret" : "/api/interpret/preview", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ category, date, days }),
+    body: JSON.stringify({ category, date, days, priority }),
   }).then((r) => read<Interpret>(r));
 
 export const estimate = (text: string) =>

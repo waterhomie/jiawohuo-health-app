@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
-import { ChartLine, Check, ChevronDown, ChevronRight, HeartPulse, LayoutDashboard, Plus, Scale, Settings, Square, Timer, X } from "lucide-react";
+import { Check, ChevronRight, HeartPulse, LayoutDashboard, Plus, Scale, Settings, Square, Timer, X } from "lucide-react";
+import { DatePicker } from "@/components/DatePicker";
 import { Button } from "@/components/ui/button";
 import { AdvicePanel } from "@/components/AdviceCard";
 import { ErrorNotice, LoadingState } from "@/components/Feedback";
 import { RecordItem } from "@/components/RecordItem";
-import { SleepPreview } from "@/components/charts";
+import { TrendPreview } from "@/components/charts";
 import { CategoryHero, OverviewPanel } from "@/components/OverviewPanel";
 import { StepTrend } from "@/components/StepTrend";
 import { ExportSheet } from "@/components/sheets/ExportSheet";
@@ -22,11 +23,12 @@ import {
 } from "./api";
 import { ICONS, TABS } from "./constants";
 import { clock, nowTime, today } from "./lib/time";
-import { dayLabel, weekday, type Metric } from "./lib/metrics";
+import { dayLabel, units, weekday, type Metric } from "./lib/metrics";
 import type { OverviewPeriod } from "./lib/overviewPeriod";
 
 type Page = "overview" | Category;
-type ViewData = { key: string; records?: HealthRecord[]; sleep?: Trend; error?: string };
+type ViewData = { key: string; records?: HealthRecord[]; error?: string };
+type RecentData = { key: string; trend?: Trend; steps?: Trend; error?: string };
 const noGoals: Goals = { target_weight_kg: null, target_sleep_hours: null, target_exercise_minutes: null };
 const navItems = [{ key: "overview", label: "概览", icon: LayoutDashboard }, ...TABS.map((item) => ({ ...item, icon: ICONS[item.key] }))] as const;
 
@@ -36,6 +38,8 @@ export default function App() {
   const [page, setPage] = useState<Page>("overview");
   const [trend, setTrend] = useState<{ metric: Metric; period: OverviewPeriod } | null>(null);
   const [view, setView] = useState<ViewData | null>(null);
+  const [recent, setRecent] = useState<RecentData>();
+  const [exerciseMetric, setExerciseMetric] = useState<"exercise" | "steps">();
   const [revision, setRevision] = useState(0);
   const [goals, setGoals] = useState<Goals>(noGoals);
   const [model, setModel] = useState<ModelConfig | null>(null);
@@ -65,6 +69,12 @@ export default function App() {
   const title = current?.label ?? (isToday ? "今天" : "日记");
   const viewKey = `${page}/${date}`;
   const activeView = view?.key === viewKey ? view : null;
+  const recentKey = `${viewKey}/${revision}`;
+  const preview = recent?.key === recentKey ? recent : null;
+  const metric = page === "exercise"
+    ? exerciseMetric ?? (!preview?.trend?.recorded_days && preview?.steps?.recorded_days ? "steps" : "exercise")
+    : page;
+  const series = metric === "steps" ? preview?.steps : preview?.trend;
   const records = activeView?.records;
   const entries = page === "exercise" ? records?.filter((row) => row.unit !== "步") : records;
 
@@ -76,18 +86,27 @@ export default function App() {
     let active = true;
     async function load() {
       try {
-        const [rows, sleep] = await Promise.all([
-          page === "overview" ? Promise.all(TABS.map(({ key }) => listRecords(key, date))).then((all) => all.flat()) : listRecords(page, date),
-          page === "sleep" ? trends("sleep", 7, date, "小时") : undefined,
-        ]);
-        if (active) setView({ key: viewKey, records: page === "overview" ? rows : rows.filter((row) => row.kind !== "weight").reverse(), sleep });
+        const rows = page === "overview"
+          ? (await Promise.all(TABS.map(({ key }) => listRecords(key, date)))).flat()
+          : await listRecords(page, date);
+        if (active) setView({ key: viewKey, records: page === "overview" ? rows : rows.filter((row) => row.kind !== "weight").reverse() });
       } catch (error) {
         if (active) setView({ key: viewKey, error: `无法读取记录。${errorMessage(error)}` });
       }
     }
     void load();
+    if (page !== "overview") {
+      Promise.all([
+        trends(page, 7, date, units[page]),
+        page === "exercise" ? trends(page, 7, date, units.steps) : undefined,
+      ]).then(([trend, steps]) => {
+        if (active) setRecent({ key: recentKey, trend, steps });
+      }).catch((error) => {
+        if (active) setRecent({ key: recentKey, error: `无法读取近期趋势。${errorMessage(error)}` });
+      });
+    }
     return () => { active = false; };
-  }, [page, date, viewKey, revision]);
+  }, [page, date, viewKey, recentKey]);
 
   useEffect(() => {
     let active = true;
@@ -255,11 +274,13 @@ export default function App() {
         </div>}
         <header className="journal-header">
           <h1>{title}</h1>
-          <label className="journal-date">
-            {date.slice(0, 4) !== todayDate.slice(0, 4) && `${date.slice(0, 4)} 年 `}{dayLabel(date)}　{weekday(date)}<ChevronDown />
-            <input aria-label={page === "sleep" ? "选择醒来日期" : "选择记录日期"} type="date" value={date} max={todayDate}
-              onClick={(e) => e.currentTarget.showPicker?.()} onChange={(e) => chooseDate(e.target.value)} />
-          </label>
+          <div className="journal-date">
+            <DatePicker label={page === "sleep" ? "选择醒来日期" : "选择记录日期"} value={date} onChange={chooseDate}>
+              {date.slice(0, 4) !== todayDate.slice(0, 4) && `${date.slice(0, 4)} 年 `}{dayLabel(date)}　{weekday(date)}
+            </DatePicker>
+            {/* The demo launcher selects its initial day through the native field. */}
+            <input hidden type="date" value={date} max={todayDate} onChange={(e) => chooseDate(e.target.value)} />
+          </div>
           {!isToday && <button onClick={() => chooseDate(todayDate)}>今天</button>}
         </header>
         {notice && <div role="status" className="journal-notice"><Check />{notice}<button aria-label="关闭提示" onClick={() => setNotice("")}><X /></button></div>}
@@ -272,7 +293,7 @@ export default function App() {
         <ErrorNotice message={activeView?.error} onRetry={() => { setView(null); refresh(); }} />
         {records && page === "overview" && <OverviewPanel records={records} isToday={isToday} onTrend={openTrend} onCategory={navigate} />}
         {records && current && <>
-          <CategoryHero category={current.key} records={records} isToday={isToday} sleepDays={activeView?.sleep?.days} onTrend={() => openTrend(current.key)} />
+          <CategoryHero category={current.key} records={records} isToday={isToday} sleepDays={page === "sleep" ? preview?.trend?.days : undefined} onTrend={() => openTrend(current.key)} />
           {page === "exercise" && <>
             <StepTrend records={records} onOpen={() => openTrend("steps")} />
             <div className="action-pair">
@@ -285,20 +306,21 @@ export default function App() {
           <section aria-labelledby="records-title">
             <div className="journal-section-heading">
               <h2 id="records-title">{page === "sleep" ? "睡眠时段" : page === "diet" ? (isToday ? "今天吃了什么" : "当日饮食") : (isToday ? "今天的运动" : "当日运动")}</h2>
-              {page === "exercise" ? <button onClick={() => openTrend("exercise", "recent")}>近 7 天<ChevronRight /></button> :
-                <button onClick={() => openRecord(current.key)}><Plus />{current.action}</button>}
+              {page !== "exercise" && <button onClick={() => openRecord(current.key)}><Plus />{current.action}</button>}
             </div>
             <div className="journal-panel journal-records">
               {entries?.length ? entries.map((record) => <RecordItem key={record.id} record={record} onEdit={openEdit} onDeleted={onDeleted} />) :
                 <p className="journal-empty">{isToday ? "今天" : "当天"}还没有{page === "exercise" ? "计时运动" : current.label}记录</p>}
             </div>
           </section>
-          {activeView?.sleep && <SleepPreview trend={activeView.sleep} goal={goals.target_sleep_hours} onOpen={() => openTrend("sleep", "recent")} />}
+          <ErrorNotice message={preview?.error} onRetry={refresh} />
+          {series && metric !== "overview" && <TrendPreview trend={series} metric={metric} goal={page === "sleep" ? goals.target_sleep_hours : null}
+            onMetricChange={page === "exercise" ? setExerciseMetric : undefined} onOpen={(selected) => openTrend(selected, "recent")} />}
         </>}
-        <AdvicePanel key={`${date}/${revision}`} category={page} date={date} model={model} onModelChange={setModel} />
+        <AdvicePanel key={`${date}/${revision}`} category={page} date={date} period={page === "overview" ? undefined : "recent"}
+          model={model} onModelChange={setModel} />
         {page === "diet" && <div className="journal-links">
           <button onClick={() => openTrend("weight")}><Scale />体重记录<ChevronRight /></button>
-          <button onClick={() => openTrend("diet", "recent")}><ChartLine />近 7 天<ChevronRight /></button>
         </div>}
         <footer className="journal-footer">健康记录与解读仅供参考，不作为医疗诊断依据。</footer>
       </main>

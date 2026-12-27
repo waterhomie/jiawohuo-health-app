@@ -9,6 +9,25 @@ function formatDate(date: Date): string {
   return `${year}-${month}-${day}`;
 }
 
+export const adviceRanges = { "7": "近 7 天", "14": "近 14 天", "28": "近 28 天", quarter: "近三个月", custom: "自定义日期" };
+export type AdviceRange = keyof typeof adviceRanges;
+
+export function adviceStart(end: string, range: Exclude<AdviceRange, "custom">): string {
+  const d = new Date(end);
+  if (range === "quarter") {
+    const monthEnd = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 2, 0));
+    monthEnd.setUTCDate(Math.min(d.getUTCDate(), monthEnd.getUTCDate()) + 1);
+    return monthEnd.toISOString().slice(0, 10);
+  }
+  d.setUTCDate(d.getUTCDate() + 1 - Number(range));
+  return d.toISOString().slice(0, 10);
+}
+
+export function initialAdviceRange(date: string, period?: OverviewPeriod): { range: AdviceRange; start: string } {
+  if (!period) return { range: "28", start: adviceStart(date, "28") };
+  return { range: period === "recent" ? "7" : "custom", start: overviewDateWindow(date, period).start };
+}
+
 export type WeightReading = { occurred_at: string; value: number | null };
 export type WeightPeriodSummary = {
   first: WeightReading | null;

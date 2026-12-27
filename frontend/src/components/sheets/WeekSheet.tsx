@@ -123,7 +123,7 @@ export function TrendSheet({ initial, date, goals, revision, model, onModelChang
           </section>}
           <div className="action-pair">
             <button onClick={() => onView(category, date)}>{names[category]}记录<ChevronRight /></button>
-            <AdvicePanel key={category} category={category} date={date} compact model={model} onModelChange={onModelChange} />
+            <AdvicePanel key={`${key}/${revision}`} category={category} date={date} period={period} compact model={model} onModelChange={onModelChange} />
           </div>
           <div className="trend-notes">
             {metric === "sleep" && <p>按醒来日统计。{goal != null && "虚线是你的睡眠目标，空心点低于目标。"}</p>}

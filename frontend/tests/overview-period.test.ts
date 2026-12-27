@@ -1,6 +1,24 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { overviewDateWindow, weightPeriodSummary } from "../src/lib/overviewPeriod.ts";
+import { adviceRanges, adviceStart, initialAdviceRange, overviewDateWindow, weightPeriodSummary } from "../src/lib/overviewPeriod.ts";
+
+test("advice uses the chart window, including partial weeks and months", () => {
+  assert.deepEqual(initialAdviceRange("2026-12-26"), { range: "28", start: "2026-11-29" });
+  assert.deepEqual(initialAdviceRange("2026-12-26", "recent"), { range: "7", start: "2026-12-20" });
+  assert.deepEqual(initialAdviceRange("2026-12-26", "week"), { range: "custom", start: "2026-12-21" });
+  assert.deepEqual(initialAdviceRange("2026-12-26", "month"), { range: "custom", start: "2026-12-01" });
+  assert.deepEqual(initialAdviceRange("2026-01-01", "week"), { range: "custom", start: "2025-12-29" });
+});
+
+test("interpretation has a single rolling three-month preset, with inclusive month-end dates", () => {
+  assert.deepEqual(Object.keys(adviceRanges), ["7", "14", "28", "quarter", "custom"]);
+  assert.equal(adviceStart("2026-12-26", "quarter"), "2026-09-27");
+  assert.equal(adviceStart("2026-05-31", "quarter"), "2026-03-01");
+  assert.equal(adviceStart("2024-05-28", "quarter"), "2024-02-29");
+  assert.equal(adviceStart("2026-01-05", "quarter"), "2025-10-06");
+  assert.equal(adviceStart("2026-12-26", "7"), "2026-12-20");
+  assert.equal(adviceStart("2026-12-26", "28"), "2026-11-29");
+});
 
 test("week period starts Monday and includes the selected day", () => {
   assert.deepEqual(overviewDateWindow("2026-11-22", "week"), {
