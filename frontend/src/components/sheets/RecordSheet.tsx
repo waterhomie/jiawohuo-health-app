@@ -3,6 +3,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ErrorNotice } from "@/components/Feedback";
+import { MealFields } from "@/components/MealFields";
+import { mealError, mealValue, type MealDraft } from "@/lib/meal";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import type { Category, NewRecord } from "@/api";
 import { EXERCISE_KINDS, TABS } from "@/constants";
@@ -21,6 +23,7 @@ export function RecordSheet({
   error: string;
   onSubmit: (payload: NewRecord) => void;
 }) {
+  const [meal, setMeal] = useState<MealDraft>({ note: "", manual: "" });
   const [note, setNote] = useState("");
   const [value, setValue] = useState("");
   const [time, setTime] = useState(nowTime);
@@ -40,15 +43,17 @@ export function RecordSheet({
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving) return;
-    const description = note.trim();
-    const amount = value === "" ? null : Number(value);
+    if (saving || meal.busy) return;
+    const description = (isMeal ? meal.note : note).trim();
+    const amount = isMeal ? mealValue(meal) : value === "" ? null : Number(value);
+    const issue = isMeal && mealError(meal);
+    if (issue) return setValidation(issue);
     if (isSleep && (!window || bedtime === wake)) {
       setValidation(!window ? "请填写入睡和醒来的时间。" : "入睡和醒来的时间需要不同。");
       return;
     }
-    if ((isMeal && !description) || (category === "exercise" && !description && amount === null)) {
-      setValidation(isMeal ? "请先写下这餐吃了什么。" : "请填写运动数值，或用一句话描述这次运动。");
+    if (category === "exercise" && !description && amount === null) {
+      setValidation("请填写运动数值，或用一句话描述这次运动。");
       return;
     }
     if ((isWeight && (amount === null || amount <= 0)) || (amount !== null && (!Number.isFinite(amount) || amount < 0 || (unit === "步" && !Number.isInteger(amount))))) {
@@ -63,6 +68,7 @@ export function RecordSheet({
     onSubmit({
       category, occurred_at: window?.endAt ?? `${date}T${time}:00`,
       value: amount, unit, note: description,
+      ...(isMeal && meal.estimate ? { estimated: true, estimate_basis: meal.estimate.estimate_basis } : {}),
       kind: isWeight ? "weight" : category === "exercise" ? kind : null,
       start_at: window?.startAt, end_at: window?.endAt,
     });
@@ -76,11 +82,10 @@ export function RecordSheet({
           <SheetDescription>{dateLabel}{isSleep ? "醒来" : ""}</SheetDescription>
         </SheetHeader>
         <form className="journal-form" noValidate onSubmit={submit} onChange={() => setValidation("")}>
-          {isMeal && <p className="sheet-hint">写下食物和分量，保存时在本机估算热量。未识别的食物也可以先记下来。</p>}
           {category === "diet" && (
             <div role="group" aria-label="记录类型" className="journal-segment">
               {([["餐食", false], ["体重", true]] as const).map(([label, weight]) => (
-                <button key={label} type="button" aria-pressed={weightMode === weight} disabled={saving} onClick={() => {
+                <button key={label} type="button" aria-pressed={weightMode === weight} disabled={saving || meal.busy} onClick={() => {
                   if (weightMode === weight) return;
                   setWeightMode(weight);
                   setValue("");
@@ -135,11 +140,13 @@ export function RecordSheet({
                  onChange={(event) => setValue(event.target.value)} disabled={saving} />
             </div>
           )}
-          <div className="grid gap-2">
-            <Label htmlFor="record-note">{isMeal ? "这餐吃了什么？" : "备注（选填）"}</Label>
-            <Input id="record-note" value={note} placeholder={isWeight ? "例如：晨起测量" : tab.hint}
-              required={isMeal} onChange={(event) => setNote(event.target.value)} disabled={saving} />
-          </div>
+          {isMeal ? <MealFields meal={meal} onChange={(next) => { setValidation(""); setMeal(next); }} saving={saving} /> : (
+            <div className="grid gap-2">
+              <Label htmlFor="record-note">备注（选填）</Label>
+              <Input id="record-note" value={note} placeholder={isWeight ? "例如：晨起测量" : tab.hint}
+                onChange={(event) => setNote(event.target.value)} disabled={saving} />
+            </div>
+          )}
           {!isSleep && (
             <div className="grid gap-2">
               <Label htmlFor="record-time">记录时间</Label>
@@ -147,7 +154,7 @@ export function RecordSheet({
             </div>
           )}
           <ErrorNotice message={validation || error} />
-          <Button type="submit" className="journal-primary w-full" disabled={saving}>{saving ? "保存中…" : "保存记录"}</Button>
+          <Button type="submit" className="journal-primary w-full" disabled={saving || meal.busy}>{saving ? "保存中…" : "保存记录"}</Button>
         </form>
       </SheetContent>
     </Sheet>

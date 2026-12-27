@@ -6,7 +6,7 @@ from io import BytesIO
 import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from tempfile import TemporaryDirectory, gettempdir
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 import zipfile
 
@@ -843,6 +843,12 @@ class WeightRecordTests(unittest.TestCase):
 
 
 class ResetAndModelEndpointTests(unittest.TestCase):
+    def setUp(self):
+        directory = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.object(db, "DB_PATH", directory / "settings.sqlite"))
+        self.enterContext(patch.object(llm, "ENV_PATH", directory / "settings.env"))
+        self.enterContext(patch.object(llm, "keyring", None))
+
     def test_model_config_uses_system_vault_redacts_key_and_supports_retain_replace_clear(self):
         class FakeKeyring:
             def __init__(self):
@@ -858,7 +864,7 @@ class ResetAndModelEndpointTests(unittest.TestCase):
                 self.values.pop((service, username), None)
 
         fake_vault = FakeKeyring()
-        env_path = Path(gettempdir()) / "jiawohuo-model-test.env"
+        env_path = llm.ENV_PATH
         env_path.write_text("OTHER_SETTING=preserve\n", encoding="utf-8")
         cleared_environment = {key: value for key, value in os.environ.items() if not key.startswith("LLM_")}
         try:

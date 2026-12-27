@@ -164,7 +164,7 @@ export function AdvicePanel({ category, date, period, model, onModelChange, comp
         </div>}
         {panel === "result" && result && <AdviceCard result={result} dates={dates} overview={category === "overview"} />}
         {panel !== "confirm" && <Button variant={panel === "range" ? "default" : "ghost"} disabled={panel === "range" && !valid}
-          onClick={() => { setError(""); setPanel("confirm"); }}>{panel === "range" ? "使用这个范围" : "返回确认"}</Button>}
+          onClick={() => { setVerified(false); setError(""); setPanel("confirm"); }}>{panel === "range" ? "使用这个范围" : "返回确认"}</Button>}
       </SheetContent>
     </Sheet>
   </>;

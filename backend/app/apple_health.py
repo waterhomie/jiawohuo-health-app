@@ -6,6 +6,8 @@ from io import BytesIO
 import re
 import zipfile
 
+from app.schemas import validate_amount
+
 UPLOAD_LIMIT = 50 * 1024 * 1024
 XML_LIMIT = 200 * 1024 * 1024
 MAX_ZIP_MEMBERS = 256
@@ -122,15 +124,18 @@ def _strip_apple_doctype(xml: bytes) -> bytes:
 def _time(value: str) -> datetime:
     # Preserve the timestamp's displayed local wall time; don't convert to server timezone.
     normalized = re.sub(r" ([+-]\d{2})(\d{2})$", r"\1:\2", value)
-    parsed = datetime.fromisoformat(normalized.replace("Z", "+00:00"))
+    try:
+        parsed = datetime.fromisoformat(normalized.replace("Z", "+00:00"))
+    except ValueError:
+        raise ValueError("日期或时间无效。") from None
     return parsed.replace(tzinfo=None)
 
 
-def _number(value: str, unit: str | None = None) -> float:
-    number = float(value)
-    if unit and unit.casefold() in ("lb", "lbs", "pound", "pounds"):
-        return number * 0.45359237
-    return number
+def _number(value: str) -> float:
+    try:
+        return float(value)
+    except ValueError:
+        raise ValueError("数值格式不正确。") from None
 
 
 def parse(data: bytes, filename: str) -> dict:
@@ -142,6 +147,7 @@ def parse(data: bytes, filename: str) -> dict:
     errors: list[dict] = []
     ignored: Counter[str] = Counter()
     sleep_intervals: dict[str, list[tuple[datetime, datetime]]] = defaultdict(list)
+    sleep_lines: dict[str, int] = {}
     try:
         iterator = ET.iterparse(BytesIO(xml), events=("start", "end"))
         root_seen = False
@@ -181,21 +187,27 @@ def parse(data: bytes, filename: str) -> dict:
                     if kind in ("HKQuantityTypeIdentifierBodyMass", "HKQuantityTypeIdentifierStepCount") and end_at is None:
                         raise ValueError("缺少记录时间")
                     if kind == "HKQuantityTypeIdentifierBodyMass":
-                        value = _number(value_text, unit)
-                        if value <= 0:
-                            raise ValueError("体重值必须大于 0")
+                        value = _number(value_text)
+                        if unit.casefold() in ("lb", "lbs", "pound", "pounds"):
+                            value *= 0.45359237
+                        elif unit.casefold() != "kg":
+                            raise ValueError("体重单位应为 kg 或 lb。")
+                        validate_amount(value, "kg")
                         rows.append(_row("diet", end_at, value, "kg", "体重", "weight"))
                     elif kind == "HKQuantityTypeIdentifierStepCount":
+                        if unit and unit.casefold() != "count":
+                            raise ValueError("步数单位应为 count。")
                         value = _number(value_text)
-                        if value < 0:
-                            raise ValueError("步数不能为负数")
+                        validate_amount(value, "步")
                         rows.append(_row("exercise", end_at, value, "步", "Apple 健康步数", "steps"))
                     elif kind == "HKCategoryTypeIdentifierSleepAnalysis":
                         stage = element.attrib.get("value", "")
                         if stage in SLEEP_ASLEEP:
                             if not start_at or not end_at or end_at <= start_at:
                                 raise ValueError("睡眠区间时间无效")
-                            sleep_intervals[end_at.date().isoformat()].append((start_at, end_at))
+                            night = end_at.date().isoformat()
+                            sleep_lines.setdefault(night, record_count)
+                            sleep_intervals[night].append((start_at, end_at))
                         elif stage not in ("HKCategoryValueSleepAnalysisInBed", "HKCategoryValueSleepAnalysisAwake"):
                             ignored[kind or "未知记录类型"] += 1
                     else:
@@ -203,7 +215,7 @@ def parse(data: bytes, filename: str) -> dict:
                 else:
                     start_at = _time(element.attrib.get("startDate", ""))
                     end_at = _time(element.attrib.get("endDate", ""))
-                    duration = float(element.attrib.get("duration", ""))
+                    duration = _number(element.attrib.get("duration", ""))
                     duration_unit = element.attrib.get("durationUnit", "min").casefold()
                     if duration_unit in ("hr", "hour", "hours", "h"):
                         duration *= 60
@@ -211,8 +223,9 @@ def parse(data: bytes, filename: str) -> dict:
                         duration /= 60
                     elif duration_unit not in ("min", "minute", "minutes"):
                         raise ValueError("Workout 时长单位不支持")
-                    if duration < 0 or end_at <= start_at:
-                        raise ValueError("Workout 时间或时长无效")
+                    validate_amount(duration, "分钟")
+                    if end_at <= start_at:
+                        raise ValueError("运动结束时间必须晚于开始时间。")
                     rows.append(_row("exercise", end_at, duration, "分钟", "Apple 健康运动", "workout", start_at, end_at))
             except (ValueError, OverflowError) as exc:
                 errors.append({"line": record_count, "reason": f"记录无法解析：{str(exc)[:120]}"})
@@ -244,6 +257,9 @@ def parse(data: bytes, filename: str) -> dict:
         if total_hours > 0:
             start = min(pair[0] for pair in merged)
             end = max(pair[1] for pair in merged)
+            if (end - start).total_seconds() > 86400:
+                errors.append({"line": sleep_lines[night], "reason": "同一醒来日的睡眠区间超过 24 小时，请核对日期。"})
+                continue
             rows.append(_row("sleep", end, round(total_hours, 4), "小时", "Apple 健康睡眠", "sleep", start, end))
 
     return {"rows": rows, "errors": errors, "ignored": dict(ignored)}

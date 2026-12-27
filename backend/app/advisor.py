@@ -11,7 +11,7 @@ from app.schemas import AdvicePoint, Goals, InterpretIn, Record
 
 LABEL = {"diet": "饮食", "exercise": "运动", "sleep": "睡眠"}
 FOCUS = {
-    "diet": "饮食（diet）：帮人决定下一餐怎么吃。若‘饮食依据’提到食物，action 至少原样点出其中一种，并具体说搭配什么、换成什么或和哪道菜轮换。优先用已出现的搭配。若没识别到食物，给条件式的通用示例。只有明确标签才称早午晚餐；同条提及不代表完整餐盘。不要从没写到某食物推断没吃，也不根据估算热量建议少吃。原则（WHO Healthy diet）：食物多样，蔬果、全谷物和豆类可轮换，减少含糖饮料。",
+    "diet": "饮食（diet）：帮人决定下一餐怎么吃。若‘饮食依据’提到食物，action 至少原样点出其中一种，并具体说搭配什么、换成什么或和哪道菜轮换。优先用已出现的搭配。说出具体要加、换的食物或做法，不能重复原食物或只说注意搭配。若没识别到食物，给条件式的通用示例。只有明确标签才称早午晚餐；同条提及不代表完整餐盘。不要从没写到某食物推断没吃，也不根据估算热量建议少吃。原则（WHO Healthy diet）：食物多样，蔬果、全谷物和豆类可轮换，减少含糖饮料。",
     "exercise": "运动（exercise）：参考已经做过的活动和自己的目标，说明何时、在哪里、怎么动。只有步数就只谈走动，不凑分钟目标。不要从步数推断强度、热量或要求加量。原则（WHO Physical activity）：日常走动也算身体活动，减少久坐，按能力安排。",
     "sleep": "睡眠（sleep）：区分时长、入睡和醒来时间，不把时刻差当作原因或睡眠质量。针对具体情况设计睡前准备或环境调整；早醒不等于闹钟叫醒，不能要求硬睡。原则（NHLBI Healthy Sleep Habits）：给休息留出时间，睡前安静放松、减少亮屏，保持安静昏暗的环境。",
 }
@@ -27,7 +27,7 @@ class Evidence:
 
 
 def _clock(minutes: float) -> str:
-    hours, minute = divmod(round(minutes) % 1440, 60)
+    hours, minute = divmod(int(minutes + 0.5) % 1440, 60)
     return f"{hours:02}:{minute:02}"
 
 
@@ -101,6 +101,8 @@ def _compare(driver: dict, outcome: dict, label: str, unit: str, target: str) ->
     pairs = []
     for day, value in outcome.items():
         if target == "小时":
+            if day == date.min.isoformat():
+                continue
             day = (date.fromisoformat(day) - timedelta(days=1)).isoformat()
         if day in driver:
             pairs.append((driver[day], value))
@@ -317,15 +319,21 @@ def _off_topic(text: str, key: str) -> bool:
 
 def _field(data: dict, key: str) -> str:
     value = data.get(key)
-    if not isinstance(value, str) or not 4 <= len(value.strip()) <= 120:
+    if not isinstance(value, str) or not 4 <= len(value.strip()) <= 55:
         raise llm.ModelServiceError("模型没有给出完整、简洁的行动方案，已切换到本机建议。")
     if re.search(r"https?://|诊断为|处方|服药|停药|治疗|治愈|保证|一定能|导致|证明了|节食|断食|减肥|减脂|跳过.{0,2}餐|不吃[早午晚]餐|空腹训练|\d+\s*(?:千卡|大卡|kcal|公斤|kg)", value, re.I):
         raise llm.ModelServiceError("模型给出的结论超出数据能支持的范围，已切换到本机建议。")
     return value.strip()
 
 
-def _action(data: dict, field: str, key: str) -> str:
+def _action(data: dict, field: str, key: str, anchors: tuple[str, ...] = ()) -> str:
     value = _field(data, field)
+    if key == "diet":
+        change = value.rstrip("。！!， ")
+        for food in anchors:
+            change = change.replace(food, "")
+        if re.search(r"(?:试试|试着选|换成|改成|换换搭配|注意搭配|合理搭配|均衡搭配|均衡饮食)(?:就好|即可)?$", change):
+            raise llm.ModelServiceError("模型没有说明具体换什么或怎么搭配，已切换到本机建议。")
     if (not re.search(ACTION[key], value) or not INTENT.search(value) or _off_topic(value, key)
             or re.search(BOOKKEEPING, value)
             or re.search(r"记录|核对|统计|复盘|记账|回看|(?:较多|较少|增加|下降|单一|更高|更低|不足|合理搭配|均衡搭配|注意搭配)[。！]?$", value)):
@@ -345,7 +353,7 @@ def _model_result(raw: str, facts: Evidence, preferred: str | None, overview: bo
         item = data["points"][topic]
         if not isinstance(item, dict):
             raise llm.ModelServiceError("模型返回的解读格式不完整，已切换到本机建议。")
-        why, action = _field(item, "why"), _action(item, "action", topic)
+        why, action = _field(item, "why"), _action(item, "action", topic, plan.anchors)
         if plan.anchors and not any(food in action for food in plan.anchors):
             raise llm.ModelServiceError("模型没有结合记录里的食物给出建议，已切换到本机建议。")
         figures = set(FIGURE.findall(why.replace(" ", "")))
@@ -364,7 +372,7 @@ def _model_result(raw: str, facts: Evidence, preferred: str | None, overview: bo
             or not re.search(r"[几多少哪]|是否|有没有|能否|有无|如何|次数|频率|比例|天数|感受|感觉|变化|更容易|更方便|吗", review)):
         raise llm.ModelServiceError("模型没有给出可观察的回顾标准，已切换到本机建议。")
     primary = points.pop(key)
-    alternative = None if overview else _action(data, "alternative", key)
+    alternative = None if overview else _action(data, "alternative", key, facts.plans[key].anchors)
     if alternative == primary.suggestion:
         raise llm.ModelServiceError("模型未给出不同的替代做法，已切换到本机建议。")
     return {**primary.model_dump(), "priority": key, "others": points, "observation": observation,

@@ -259,7 +259,8 @@
 .journal-sheet [data-slot="button"].bg-primary { min-height: 3.2rem; }
 .journal-form { display: grid; gap: .9rem; min-width: 0; }
 .journal-form .journal-segment button { min-height: 2.6rem; }
-.journal-label-row { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; }
+.meal-energy { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .55rem; }
+.meal-energy [data-slot="button"] { color: var(--primary); gap: .3rem; padding-inline: .8rem; }
 .sheet-hint, .trend-notes { font-size: .79rem; color: var(--muted-foreground); line-height: 1.7; overflow-wrap: anywhere; }
 .sheet-menu > :is(button, a) { display: flex; align-items: center; width: 100%; gap: .5rem; min-height: 4.6rem; padding: .9rem 0; text-align: left; font-weight: 610; }
 .sheet-menu > :is(button, a) > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
