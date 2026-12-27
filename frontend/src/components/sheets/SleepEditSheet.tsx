@@ -44,7 +44,7 @@ export function SleepEditSheet({
               return;
             }
             if (bed === previousBed && wake === previousWake) {
-              onSave({ note: nextNote, estimated: record.estimated, estimate_basis: record.estimate_basis });
+              onSave({ note: nextNote });
               return;
             }
             const { startAt, endAt } = sleepWindow(wakeDate, bed, wake);
@@ -55,7 +55,7 @@ export function SleepEditSheet({
               setValidation("请填写大于或等于 0 的睡眠时长。");
               return;
             }
-            onSave({ value, note: nextNote, estimated: value === record.value && record.estimated, estimate_basis: value === record.value ? record.estimate_basis : null });
+            onSave(value === record.value ? { note: nextNote } : { value, note: nextNote });
           }
         }}>
           {hasWindow ? (
@@ -80,6 +80,9 @@ export function SleepEditSheet({
             <Label htmlFor="edit-sleep-note">备注（选填）</Label>
             <Input id="edit-sleep-note" value={note} onChange={(event) => setNote(event.target.value)} disabled={saving} />
           </div>
+          {hasWindow && (bed !== previousBed || wake !== previousWake) && (
+            <p className="sheet-hint">修改起止时间后，将按时间跨度重新计算时长，不扣除中途清醒时间。</p>
+          )}
           <ErrorNotice message={validation || error} />
           <Button type="submit" className="journal-primary" disabled={saving}>{saving ? "保存中…" : "保存修改"}</Button>
         </form>

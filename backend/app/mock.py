@@ -79,61 +79,57 @@ FOODS = [
         "assumption": "默认带骨鸡腿 150 g，按条目可食部 69% 计算；来源未说明烹调状态，实际热量会受做法影响。",
     },
 ]
-UNSUPPORTED_FOODS = (
-    "炒饭", "面条", "馒头", "包子", "粥", "饺子", "牛肉", "鱼", "鸡蛋", "牛奶",
-    "酸奶", "豆浆", "青菜", "沙拉", "汉堡", "薯条", "可乐", "咖啡", "苹果", "香蕉",
-    "面包", "蛋糕", "坚果", "麻辣烫", "火锅", "盖饭", "鸡腿饭", "套餐", "便当",
-)
-CONTEXT_WORDS = ("食堂", "早餐", "午餐", "午饭", "晚餐", "晚饭", "加餐", "今天", "记录", "吃了")
+BY_NAME = {alias: food for food in FOODS for alias in food["aliases"]}
+MEAL_PREFIX = re.compile(r"^(?:(?:食堂|早餐|早饭|午餐|午饭|晚餐|晚饭|加餐|今天|记录|吃了)[\s:：]*)+")
+SERVING = r"(?:\d{1,5}(?:\.\d{1,3})?\s*(?:g|克|份)|[一二两三四五六七八九十]份)"
+ITEM = re.compile(rf"({SERVING})?\s*({'|'.join(map(re.escape, BY_NAME))})\s*({SERVING})?", re.I)
+COUNTS = dict(zip("一二三四五六七八九十", range(1, 11))) | {"两": 2}
 
 
-def _portion_grams(text: str, aliases: tuple[str, ...], default: float) -> float:
-    for alias in aliases:
-        escaped = re.escape(alias)
-        match = re.search(rf"{escaped}\s*(\d+(?:\.\d+)?)\s*(?:g|克)", text, re.IGNORECASE)
-        if match:
-            return float(match.group(1))
-        match = re.search(rf"(\d+(?:\.\d+)?)\s*(?:g|克)\s*{escaped}", text, re.IGNORECASE)
-        if match:
-            return float(match.group(1))
-    return default
+def _portions(text: str) -> list[tuple[dict, float]] | None:
+    description = MEAL_PREFIX.sub("", text.strip().rstrip("。！!"))
+    portions = []
+    for part in re.split(r"[、,，;；+＋]|以及|还有|加上|和|与|及|加", description):
+        part = part.strip()
+        if not part:
+            return None
+        # 分隔符两侧各自完整匹配，不能把同一个克数借给相邻食物。
+        for token in ([part] if ITEM.fullmatch(part) else part.split()):
+            match = ITEM.fullmatch(token)
+            if not match:
+                return None
+            before, name, after = match.groups()
+            if before and after:
+                return None
+            food = BY_NAME[name]
+            size = before or after or "1份"
+            number = size[:-1].strip()
+            quantity = COUNTS[number] if number in COUNTS else float(number)
+            grams = quantity * food["portion_g"] if size.endswith("份") else quantity
+            if not 1 <= grams <= 10000:
+                return None
+            portions.append((food, grams))
+    return portions
 
 
 def estimate(text: str) -> dict:
     """Estimate only listed foods; unsupported or ambiguous text gets no calorie number."""
-    normalized = text.strip()
-    no_estimate = {
-        "value": None,
-        "matched": [],
-        "estimate_basis": {
-            "status": "unsupported",
-            "message": "目前只支持有来源的蒸米饭和鸡腿单项估算；复合菜或其他食物不提供猜测值。",
-            "source_name": NUTRITION_SOURCE["name"],
-            "source_url": NUTRITION_SOURCE["overview_url"],
-        },
-        "mock": False,
-    }
-    if not normalized or any(food in normalized for food in UNSUPPORTED_FOODS):
-        return no_estimate
-
-    found = [food for food in FOODS if any(alias in normalized for alias in food["aliases"])]
-    residue = normalized
-    for food in sorted(FOODS, key=lambda item: max(map(len, item["aliases"])), reverse=True):
-        for alias in food["aliases"]:
-            residue = residue.replace(alias, "")
-    for word in CONTEXT_WORDS:
-        residue = residue.replace(word, "")
-    residue = re.sub(r"\d+(?:\.\d+)?\s*(?:g|克|份)?", "", residue, flags=re.IGNORECASE)
-    residue = re.sub(r"[\s+、,，:：;；×xX*()（）]", "", residue)
-    if not found or residue:
-        no_estimate["estimate_basis"]["message"] = "未能把整条说明可靠地拆分为已收录的单项食物，因此不生成热量数值。"
-        return no_estimate
+    portions = _portions(text)
+    if not portions:
+        return {
+            "value": None, "matched": [], "mock": False,
+            "estimate_basis": {
+                "status": "unsupported",
+                "message": "无法估算整餐。仅支持蒸米饭和带骨鸡腿，请用顿号分开，按克或份填写。也可手填热量或留空。",
+                "source_name": NUTRITION_SOURCE["name"],
+                "source_url": NUTRITION_SOURCE["overview_url"],
+            },
+        }
 
     items = []
     matched = []
     total = 0.0
-    for food in found:
-        portion_g = _portion_grams(normalized, food["aliases"], food["portion_g"])
+    for food, portion_g in portions:
         edible_g = portion_g * food["edible_fraction"]
         energy = food["kcal_per_100g"] * edible_g / 100
         total += energy
@@ -150,11 +146,11 @@ def estimate(text: str) -> dict:
         matched.append(f"{food['name']}：{portion_g:g} g，约 {round(energy)} kcal")
 
     return {
-        "value": float(round(total / 10) * 10),
+        "value": float(round(total) if total < 10 else round(total, -1)),
         "matched": matched,
         "estimate_basis": {
             "status": "estimated",
-            "method": "食物成分表每 100 g 能量 × 可食重量；总值按约 10 kcal 取整。",
+            "method": "食物成分表每 100 g 能量 × 可食重量；总量按 10 kcal 取整，不足 10 kcal 时按 1 kcal 取整。",
             "source_name": NUTRITION_SOURCE["name"],
             "source_url": NUTRITION_SOURCE["overview_url"],
             "items": items,

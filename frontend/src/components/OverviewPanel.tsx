@@ -13,7 +13,7 @@ export function MetricValue({ value, metric }: { value: number | null; metric: M
 }
 
 function description(metric: Metric, rows: HealthRecord[], last?: HealthRecord) {
-  if (!rows.length) return "暂无记录";
+  if (!rows.length) return metric === "exercise" ? "暂无计时记录" : "暂无记录";
   if (!last) return `${rows.length} 条记录 · 未填数值`;
   if (metric === "weight") return `最新 · ${last.occurred_at.slice(11, 16)}`;
   if (metric === "steps") return "全天累计";
@@ -45,7 +45,7 @@ export function OverviewPanel({ records, isToday, onTrend, onCategory }: {
         const Icon = ICONS[metric];
         const { rows, total, last } = dailyMetric(records, metric);
         const label = metric === "sleep" && isToday && rows.length === 1 && last?.start_at && last.start_at.slice(0, 10) !== last.occurred_at.slice(0, 10)
-          ? "昨夜睡眠" : names[metric];
+          ? "昨夜睡眠" : metric === "exercise" ? "计时运动" : names[metric];
         return <button key={metric} data-category={metric} className="journal-row"
           onClick={() => metric === "weight" || metric === "steps" ? onTrend(metric) : onCategory(metric)}>
           <span className="metric-icon"><Icon aria-hidden="true" /></span>

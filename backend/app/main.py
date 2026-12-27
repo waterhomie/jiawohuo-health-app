@@ -1,4 +1,4 @@
-"""交我活后端：记录存取 + 解读（阶段 1 为假模型）。"""
+"""交我活：健康记录、本机统计和可选的模型解读。"""
 
 import ipaddress
 import json
@@ -7,8 +7,11 @@ import uuid
 from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
 
-from datetime import date as Date, timedelta
+from datetime import date as Date, datetime, timedelta
 from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import ValidationError
 
 from app import advisor, apple_health, db, importer, llm, mock, stats
 from app.schemas import (
@@ -16,6 +19,7 @@ from app.schemas import (
     EstimateIn,
     EstimateOut,
     Goals,
+    GoalInput,
     ImportIn,
     ImportPreview,
     ImportResult,
@@ -28,6 +32,8 @@ from app.schemas import (
     ModelCheckOut,
     ModelConfigIn,
     ModelConfigOut,
+    canonical_unit,
+    validation_message,
 )
 
 
@@ -82,9 +88,23 @@ def _validate_model_base_url(value: str) -> str:
     return value.strip().rstrip("/")
 
 
+@app.exception_handler(RequestValidationError)
+async def invalid_request(_: Request, error: RequestValidationError) -> JSONResponse:
+    return JSONResponse(status_code=422, content={"detail": validation_message(error)})
+
+
+def _date_window(end: str | None, days: int) -> tuple[str, Date]:
+    try:
+        last = Date.fromisoformat(end) if end else Date.today()
+        first = last - timedelta(days=days - 1)
+    except (ValueError, OverflowError):
+        raise HTTPException(status_code=422, detail="请选择有效的日期范围。") from None
+    return first.isoformat(), last
+
+
 @app.get("/api/health")
 def health() -> dict:
-    return {"status": "ok", "mode": "mock"}
+    return {"status": "ok"}
 
 
 @app.get("/api/records", response_model=list[Record])
@@ -95,6 +115,7 @@ def list_records(
     sql = "SELECT * FROM records WHERE category = ?"
     params: list[str] = [category]
     if date:
+        date, _ = _date_window(date, 1)
         sql += " AND substr(occurred_at, 1, 10) = ?"
         params.append(date)
     sql += " ORDER BY occurred_at"
@@ -108,8 +129,7 @@ def weight_records(
     days: int = Query(default=30, ge=1, le=365),
     end: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
 ) -> list[Record]:
-    end_date = Date.fromisoformat(end) if end else Date.today()
-    start = (end_date - timedelta(days=days - 1)).isoformat()
+    start, end_date = _date_window(end, days)
     with db.connect() as conn:
         rows = conn.execute(
             "SELECT * FROM records WHERE category = 'diet' AND kind = 'weight'"
@@ -163,24 +183,38 @@ def delete_record(record_id: str) -> None:
 @app.patch("/api/records/{record_id}", response_model=Record)
 def patch_record(record_id: str, payload: RecordPatch) -> Record:
     with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT * FROM records WHERE id = ?", (record_id,)).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="记录不存在")
 
-        value = payload.value if "value" in payload.model_fields_set else row["value"]
-        if row["kind"] == "weight" and (value is None or value <= 0):
-            raise HTTPException(status_code=422, detail="体重记录必须大于 0 kg")
-        note = payload.note if payload.note is not None else row["note"]
-        start_at = payload.start_at or row["start_at"]
-        end_at = payload.end_at or row["end_at"]
-        estimate_basis = json.dumps(payload.estimate_basis, ensure_ascii=False) if payload.estimated and payload.estimate_basis else None
-        if row["category"] == "sleep" and start_at and end_at:
-            value = stats.duration_hours(start_at, end_at)
+        original = _record_model(row)
+        changes = payload.model_dump(exclude_unset=True)
+        if payload.note is None:
+            changes.pop("note", None)
+        if changes.keys() <= {"note"}:
+            if "note" in changes:
+                conn.execute("UPDATE records SET note = ? WHERE id = ?", (payload.note, record_id))
+            return original.model_copy(update=changes)
+        if "value" in changes and payload.value != original.value:
+            changes.setdefault("estimated", False)
+            changes.setdefault("estimate_basis", None)
+        if changes.get("estimated") is False:
+            changes["estimate_basis"] = None
+        try:
+            updated = RecordIn.model_validate({**original.model_dump(), **changes})
+        except ValidationError as exc:
+            raise HTTPException(status_code=422, detail=validation_message(exc)) from None
 
+        # Apple 睡眠净时长扣除了中途清醒时间，只有修改起止时刻才按跨度重算。
+        window = (updated.start_at, updated.end_at)
+        if updated.category == "sleep" and all(window) and window != (_stored_time(original.start_at), _stored_time(original.end_at)):
+            updated.value = stats.duration_hours(*window)
+        basis = json.dumps(updated.estimate_basis, ensure_ascii=False) if updated.estimate_basis is not None else None
         conn.execute(
             "UPDATE records SET value = ?, estimated = ?, estimate_basis = ?, note = ?, start_at = ?, end_at = ?"
             " WHERE id = ?",
-            (value, int(payload.estimated), estimate_basis, note, start_at, end_at, record_id),
+            (updated.value, int(updated.estimated), basis, updated.note, updated.start_at, updated.end_at, record_id),
         )
         row = conn.execute("SELECT * FROM records WHERE id = ?", (record_id,)).fetchone()
     return _record_model(row)
@@ -205,7 +239,7 @@ def get_goals() -> Goals:
 
 
 @app.put("/api/goals", response_model=Goals)
-def put_goals(payload: Goals) -> Goals:
+def put_goals(payload: GoalInput) -> Goals:
     with db.connect() as conn:
         conn.execute(
             "INSERT INTO goals (id, target_weight_kg, target_sleep_hours, target_exercise_minutes, updated_at)"
@@ -235,16 +269,12 @@ def interpret(payload: InterpretIn) -> InterpretOut:
 
 
 def _interpret(payload: InterpretIn, *, local_only: bool) -> InterpretOut:
-    try:
-        end = Date.fromisoformat(payload.date)
-        start = end - timedelta(days=payload.days - 1)
-    except (ValueError, OverflowError):
-        raise HTTPException(status_code=422, detail="请选择有效的解读日期。") from None
+    start, _ = _date_window(payload.date, payload.days)
     with db.connect() as conn:
         rows = conn.execute(
             "SELECT * FROM records WHERE substr(occurred_at, 1, 10) BETWEEN ? AND ?"
             " AND kind IS NOT 'weight' AND (? = 'overview' OR category = ?) ORDER BY occurred_at",
-            (start.isoformat(), payload.date, payload.category, payload.category),
+            (start, payload.date, payload.category, payload.category),
         ).fetchall()
     records = [_record_model(row) for row in rows]
     return InterpretOut(**advisor.build(payload, records, get_goals(), local_only=local_only))
@@ -253,12 +283,11 @@ def _interpret(payload: InterpretIn, *, local_only: bool) -> InterpretOut:
 @app.get("/api/trends")
 def trends(
     category: Category,
-    days: int = Query(default=7, ge=1, le=90),
+    days: int = Query(default=7, ge=1, le=92),
     end: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     unit: str | None = Query(default=None, min_length=1, max_length=20),
 ) -> dict:
-    end_date = Date.fromisoformat(end) if end else Date.today()
-    start = (end_date - timedelta(days=days - 1)).isoformat()
+    start, end_date = _date_window(end, days)
     sql = (
         "SELECT * FROM records WHERE category = ? AND substr(occurred_at, 1, 10) >= ?"
         " AND substr(occurred_at, 1, 10) <= ?"
@@ -283,15 +312,14 @@ def export(format: str = Query(default="csv", pattern=r"^(csv|json|md)$")) -> Re
     with db.connect() as conn:
         rows = conn.execute("SELECT * FROM records ORDER BY occurred_at").fetchall()
     records = [_record_model(r) for r in rows]
-    body, media, ext = {
-        "csv": (stats.to_csv(records), "text/csv; charset=utf-8", "csv"),
-        "json": (stats.to_json(records), "application/json; charset=utf-8", "json"),
-        "md": (stats.to_markdown(records), "text/markdown; charset=utf-8", "md"),
-    }[format]
+    body = {"csv": stats.to_csv, "json": stats.to_json, "md": stats.to_markdown}[format](records)
+    if format == "csv":
+        body = "\ufeff" + body
+    media = {"csv": "text/csv", "json": "application/json", "md": "text/markdown"}[format]
     return Response(
         content=body,
-        media_type=media,
-        headers={"Content-Disposition": f'attachment; filename="jiawohuo.{ext}"'},
+        media_type=f"{media}; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="jiawohuo.{format}"'},
     )
 
 
@@ -316,8 +344,19 @@ def import_preview(payload: ImportIn) -> ImportPreview:
     return _preview_import(importer.parse(payload.text))
 
 
+def _stored_time(value: str | None) -> str | None:
+    # 旧库可能省略秒或以空格分隔日期和时间，比较时归一化，不改原记录。
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value).isoformat()
+    except ValueError:
+        return value
+
+
 def _row_key(row: dict | sqlite3.Row) -> tuple:
-    return (row["category"], row["occurred_at"], row["value"], row["unit"], row["kind"], row["start_at"], row["end_at"], row["note"])
+    return (row["category"], _stored_time(row["occurred_at"]), row["value"], canonical_unit(row["category"], row["unit"]),
+            row["kind"], _stored_time(row["start_at"]), _stored_time(row["end_at"]), row["note"])
 
 
 def _preview_import(parsed: dict) -> ImportPreview:
@@ -366,7 +405,7 @@ def _commit_import(parsed: dict) -> ImportResult:
 
 
 def _upload_name(filename: str) -> str:
-    return filename.replace("\\\\", "/").rsplit("/", 1)[-1]
+    return filename.replace("\\", "/").rsplit("/", 1)[-1]
 
 
 async def _read_bounded_upload(request: Request) -> bytes:
@@ -454,8 +493,7 @@ def overview(
     end: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
 ) -> dict:
     """三类放一起看：回答"最近几天发生了什么"。"""
-    end_date = Date.fromisoformat(end) if end else Date.today()
-    start = (end_date - timedelta(days=days - 1)).isoformat()
+    start, end_date = _date_window(end, days)
     with db.connect() as conn:
         rows = conn.execute(
             "SELECT * FROM records WHERE substr(occurred_at, 1, 10) >= ?"

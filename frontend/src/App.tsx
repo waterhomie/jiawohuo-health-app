@@ -18,7 +18,7 @@ import { SleepEditSheet } from "@/components/sheets/SleepEditSheet";
 import { ValueEditSheet } from "@/components/sheets/ValueEditSheet";
 import { TrendSheet } from "@/components/sheets/WeekSheet";
 import {
-  createRecord, errorMessage, estimate, getGoals, getModelConfig, listRecords, putGoals, trends, updateRecord,
+  createRecord, errorMessage, getGoals, getModelConfig, listRecords, putGoals, trends, updateRecord,
   type Category, type Goals, type HealthRecord, type ModelConfig, type NewRecord, type Trend,
 } from "./api";
 import { ICONS, TABS } from "./constants";
@@ -195,10 +195,6 @@ export default function App() {
 
   function submit(payload: NewRecord) {
     void saveSheet(async () => {
-      if (payload.category === "diet" && payload.value == null && payload.note) {
-        const result = await estimate(payload.note);
-        payload = { ...payload, value: result.value, estimated: result.value != null, estimate_basis: result.estimate_basis };
-      }
       await createRecord(payload);
       hideRecord();
       if (payload.kind === "weight" && page !== "overview" && !trend) navigate("overview", false);
@@ -246,11 +242,6 @@ export default function App() {
     if (!editing?.open) return;
     const { record } = editing;
     void saveSheet(async () => {
-      if (record.category === "diet" && record.kind !== "weight" && record.estimate_basis &&
-          changes.note !== undefined && changes.note !== record.note && changes.value === record.value) {
-        const result = changes.note ? await estimate(changes.note) : null;
-        changes = { ...changes, value: result?.value ?? null, estimated: result?.value != null, estimate_basis: result?.estimate_basis ?? null };
-      }
       await updateRecord(record.id, changes);
       hideEdit();
     }, "修改已保存。");

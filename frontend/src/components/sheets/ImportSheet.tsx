@@ -163,9 +163,10 @@ export function ImportSheet({
               </ul>
               {preview.errors.length > 0 && (
                 <ul className="mt-2 space-y-1 text-xs text-destructive">
+                  <li>有 {preview.errors.length} 条未通过检查，仅导入有效记录。{preview.errors.length > 5 && "以下显示前 5 条。"}</li>
                   {preview.errors.slice(0, 5).map((e) => (
                     <li key={e.line}>
-                      第 {e.line} 行：{e.reason}
+                      第 {e.line} {isAppleHealth ? "条记录" : "行"}：{e.reason}
                     </li>
                   ))}
                 </ul>
@@ -188,7 +189,7 @@ export function ImportSheet({
           {result && (
             <div className="rounded-lg bg-primary/10 p-3 text-sm">
               已导入 {result.inserted} 条，跳过 {result.skipped} 条重复记录
-              {result.errors.length > 0 && `，${result.errors.length} 行有问题`}。
+              {result.errors.length > 0 && `，${result.errors.length} 条有问题`}。
             </div>
           )}
         </div>

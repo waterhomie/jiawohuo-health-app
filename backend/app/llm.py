@@ -58,7 +58,7 @@ def public_config() -> dict:
 def save_config(base_url: str, model: str, api_key: str | None, clear_api_key: bool) -> dict:
     """Persist non-secret settings locally; store keys only in the operating-system credential vault."""
     if api_key and ("\n" in api_key or "\r" in api_key):
-        raise ValueError("API key must not contain line breaks")
+        raise ValueError("API 密钥不能包含换行符，请检查复制的内容。")
     if keyring is None and (api_key or clear_api_key):
         raise ValueError("当前环境没有可用的系统凭据保管库；请先安装后端依赖，或使用环境变量配置密钥。")
 

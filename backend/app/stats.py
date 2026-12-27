@@ -5,9 +5,7 @@ import io
 import json
 from datetime import date, datetime, timedelta
 
-from app.schemas import Record
-
-UNIT = {"diet": "kcal", "exercise": "分钟", "sleep": "小时"}
+from app.schemas import DEFAULT_UNIT as UNIT, Record
 
 
 def trend(records: list[Record], days: int, end: date, default_unit: str = "") -> dict:
@@ -103,29 +101,31 @@ def duration_hours(start_iso: str, end_iso: str) -> float:
     start = datetime.fromisoformat(start_iso)
     end = datetime.fromisoformat(end_iso)
     if end <= start:
-        end = end + timedelta(days=1)
+        raise ValueError("结束时间必须晚于开始时间。")
     return round((end - start).total_seconds() / 3600, 2)
 
 
-def _minutes_of_day(iso: str) -> int:
+def _minutes_of_day(iso: str) -> float:
     dt = datetime.fromisoformat(iso)
-    return dt.hour * 60 + dt.minute
+    return dt.hour * 60 + dt.minute + dt.second / 60
 
 
 def sleep_rhythm(records: list[Record]) -> dict:
-    """作息规律：平均入睡、平均醒来。入睡按 18:00 之后的分钟数算，跨午夜不加负号。"""
+    """以中午为界，合并午夜前后的入睡时刻。"""
     bedtimes, wakes = [], []
     for r in records:
         if not (r.start_at and r.end_at):
             continue
-        bed = _minutes_of_day(r.start_at)
-        if bed < 12 * 60:  # 凌晨入睡算作"前一天的深夜"
-            bed += 24 * 60
-        bedtimes.append(bed)
-        wakes.append(_minutes_of_day(r.end_at))
+        try:
+            bed = _minutes_of_day(r.start_at)
+            wake = _minutes_of_day(r.end_at)
+        except ValueError:
+            continue
+        bedtimes.append(bed + 1440 if bed < 720 else bed)
+        wakes.append(wake)
 
     def fmt(minutes: float) -> str:
-        m = int(minutes) % (24 * 60)
+        m = int(minutes + 0.5) % 1440
         return f"{m // 60:02d}:{m % 60:02d}"
 
     return {

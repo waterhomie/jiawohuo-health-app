@@ -50,7 +50,7 @@ export function RecordItem({ record, onEdit, onDeleted }: {
           {category !== "diet" && `${start && end ? `${start.slice(11, 16)} – ${end.slice(11, 16)}` : time} · `}
           {source}{record.estimated && " · 估算"}{basis && " · 查看依据"}
         </small></span>
-        <strong className="record-amount">{record.value == null ? "未填数值" : category === "sleep" && record.unit === "小时" ? formatValue(record.value, "sleep") :
+        <strong className="record-amount">{record.value == null ? (category === "diet" && !weight ? "未填热量" : "未填数值") : category === "sleep" && record.unit === "小时" ? formatValue(record.value, "sleep") :
           <>{record.value.toLocaleString("zh-CN")} <small>{record.unit}</small></>}</strong>
         <ChevronRight aria-hidden="true" />
       </div>}

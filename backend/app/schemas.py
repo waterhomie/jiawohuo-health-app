@@ -1,16 +1,81 @@
 """接口的输入与输出形状。改字段先改这里。"""
 
-from typing import Literal
+import json
+import math
+import re
+from datetime import datetime
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, BeforeValidator, Field, HttpUrl, field_validator, model_validator
 
 Category = Literal["diet", "exercise", "sleep"]
+DEFAULT_UNIT = {"diet": "kcal", "exercise": "分钟", "sleep": "小时"}
+UNIT_ALIASES = {"step": "步", "steps": "步", "min": "分钟", "minute": "分钟", "minutes": "分钟",
+                "h": "小时", "hour": "小时", "hours": "小时", "kg": "kg", "kcal": "kcal"}
 
 
-class RecordIn(BaseModel):
+def validation_message(error) -> str:
+    first = error.errors()[0]
+    reason = first.get("ctx", {}).get("error")
+    if isinstance(reason, ValueError):
+        return str(reason)
+    field = first["loc"][-1] if first["loc"] else None
+    return {"value": "请输入有效数值。", "date": "请选择有效的日期。", "end": "请选择有效的截止日期。",
+            "target_sleep_hours": "睡眠目标需大于 0 且不超过 24 小时。",
+            "target_exercise_minutes": "每天的运动目标需大于 0 且不超过 1440 分钟。",
+            "target_weight_kg": "请填写有效的正数体重目标。",
+            "days": "请选择有效的天数。"}.get(field, "请检查填写的内容和格式。")
+
+
+def canonical_unit(category: Category, unit: str | None) -> str:
+    unit = (unit or "").strip() or DEFAULT_UNIT[category]
+    return UNIT_ALIASES.get(unit.casefold(), unit)
+
+
+def validate_amount(value: float, unit: str) -> None:
+    if not math.isfinite(value) or value > 2**53 - 1:
+        raise ValueError("数值无效或过大，请检查数值和单位。")
+    if value < 0:
+        raise ValueError("数值不能为负数。")
+    if unit == "步" and not value.is_integer():
+        raise ValueError("步数必须是非负整数。")
+    if unit == "kg" and not value:
+        raise ValueError("体重必须大于 0 kg。")
+    if unit == "小时" and value > 24:
+        raise ValueError("单条睡眠时长不能超过 24 小时。")
+
+
+def reject_boolean(value):
+    if isinstance(value, bool):
+        raise ValueError("请输入数值，不能使用布尔值。")
+    return value
+
+
+Amount = Annotated[float, BeforeValidator(reject_boolean)]
+
+
+class EstimateItem(BaseModel):
+    name: str
+    portion_g: float = Field(gt=0)
+    edible_fraction: float = Field(ge=0, le=1)
+    kcal_per_100g: float = Field(ge=0)
+    energy_kcal: float = Field(ge=0)
+    assumption: str
+    source_url: HttpUrl
+
+
+class EstimateDetails(BaseModel):
+    message: str | None = None
+    method: str | None = None
+    source_name: str | None = None
+    source_url: HttpUrl | None = None
+    items: list[EstimateItem] | None = None
+
+
+class RecordFields(BaseModel):
     category: Category
     occurred_at: str
-    value: float | None = None
+    value: Amount | None = None
     unit: str | None = None
     source: Literal["manual", "import"] = "manual"
     note: str = ""
@@ -20,21 +85,62 @@ class RecordIn(BaseModel):
     start_at: str | None = None
     end_at: str | None = None
 
+
+class RecordIn(RecordFields):
+    @field_validator("occurred_at", "start_at", "end_at")
+    @classmethod
+    def local_time(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        try:
+            match = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2}):(\d{1,2})(?::(\d{1,2})(?:\.(\d{1,6}))?)?)?", value)
+            if not match:
+                raise ValueError
+            *parts, fraction = match.groups("0")
+            return datetime(*map(int, parts), microsecond=int(fraction.ljust(6, "0"))).isoformat()
+        except ValueError:
+            raise ValueError("请填写有效的本地日期和时间，例如 2026-11-15 12:30。") from None
+
     @model_validator(mode="after")
-    def validate_weight_record(self):
-        if self.kind == "weight":
-            if self.category != "diet" or self.unit != "kg" or self.value is None or self.value <= 0:
-                raise ValueError("体重记录必须属于饮食类别，填写正数数值并使用 kg 单位")
+    def validate_record(self):
+        self.unit = canonical_unit(self.category, self.unit)
+        if self.kind == "weight" or self.unit == "kg":
+            if self.category != "diet" or self.kind != "weight" or self.unit != "kg" or self.value is None:
+                raise ValueError("体重记录必须使用饮食类别、weight 类型、正数数值和 kg 单位。")
+        elif self.category != "exercise" and self.unit != DEFAULT_UNIT[self.category]:
+            raise ValueError(f"该类别应使用 {DEFAULT_UNIT[self.category]} 单位。")
+        elif self.category == "exercise" and self.unit in ("小时", "kcal"):
+            raise ValueError("计时运动请填写分钟，步数请使用步。")
+        if self.kind == "steps" and self.unit != "步":
+            raise ValueError("步数记录请使用步。")
+        if self.value is not None:
+            validate_amount(self.value, self.unit)
+        if bool(self.start_at) != bool(self.end_at):
+            raise ValueError("开始时间和结束时间需要同时填写。")
+        if self.start_at and self.end_at:
+            seconds = (datetime.fromisoformat(self.end_at) - datetime.fromisoformat(self.start_at)).total_seconds()
+            if seconds <= 0:
+                raise ValueError("结束时间必须晚于开始时间，跨夜请填写正确的日期。")
+            if self.category == "sleep" and seconds > 86400:
+                raise ValueError("单条睡眠区间不能超过 24 小时。")
+        if self.estimated and self.value is None:
+            raise ValueError("估算记录需要填写数值。")
+        if self.estimate_basis is not None:
+            try:
+                json.dumps(self.estimate_basis, allow_nan=False)
+                EstimateDetails.model_validate(self.estimate_basis, strict=True)
+            except ValueError:
+                raise ValueError("请检查估算依据中的食物明细、数值和来源。") from None
         return self
 
 
-class Record(RecordIn):
+class Record(RecordFields):
     id: str
     created_at: str
 
 
 class RecordPatch(BaseModel):
-    value: float | None = None
+    value: Amount | None = None
     estimated: bool = False
     estimate_basis: dict | None = None
     note: str | None = None
@@ -43,7 +149,7 @@ class RecordPatch(BaseModel):
 
 
 class EstimateIn(BaseModel):
-    text: str
+    text: str = Field(max_length=1000)
 
 
 class EstimateOut(BaseModel):
@@ -127,3 +233,9 @@ class Goals(BaseModel):
     target_weight_kg: float | None = Field(default=None, gt=0)
     target_sleep_hours: float | None = Field(default=None, gt=0)
     target_exercise_minutes: float | None = Field(default=None, gt=0)
+
+
+class GoalInput(Goals):
+    target_weight_kg: Amount | None = Field(default=None, gt=0, le=2**53 - 1)
+    target_sleep_hours: Amount | None = Field(default=None, gt=0, le=24)
+    target_exercise_minutes: Amount | None = Field(default=None, gt=0, le=1440)

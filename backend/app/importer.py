@@ -4,14 +4,16 @@ import csv
 import io
 import json
 import re
-from datetime import datetime
+
+from pydantic import ValidationError
+
+from app.schemas import RecordIn, validation_message
 
 CATEGORY_MAP = {
     "饮食": "diet", "diet": "diet",
     "运动": "exercise", "exercise": "exercise",
     "睡眠": "sleep", "sleep": "sleep",
 }
-DEFAULT_UNIT = {"diet": "kcal", "exercise": "分钟", "sleep": "小时"}
 HEADER = ["日期时间", "类别", "数值", "单位", "说明"]
 # 有限、明确的别名集合，不根据模糊相似度猜测表头含义。
 HEADER_ALIASES = {
@@ -25,14 +27,13 @@ HEADER_ALIASES = {
     "类型": {"类型", "kind", "record_kind"},
     "开始时间": {"开始时间", "start_at", "start time"},
     "结束时间": {"结束时间", "end_at", "end time"},
-    "估算依据": {"估算依据", "estimate_basis"},}
+    "估算依据": {"估算依据", "estimate_basis"},
+}
 TEMPLATE = """日期时间,类别,数值,单位,说明
 2026-11-15 08:10,运动,3200,步,早上去食堂
 2026-11-15 12:30,饮食,520,kcal,食堂午饭
 2026-11-16 07:00,睡眠,7.5,小时,23:40 入睡
 """
-
-ACCEPTED_FORMATS = ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d")
 
 
 def _header_key(text: str) -> str:
@@ -40,16 +41,6 @@ def _header_key(text: str) -> str:
 
 
 ALIAS_LOOKUP = {_header_key(alias): canonical for canonical, aliases in HEADER_ALIASES.items() for alias in aliases}
-
-
-def _parse_time(text: str) -> str | None:
-    text = text.strip()
-    for fmt in ACCEPTED_FORMATS:
-        try:
-            return datetime.strptime(text, fmt).isoformat()
-        except ValueError:
-            continue
-    return None
 
 
 def parse(text: str) -> dict:
@@ -85,18 +76,6 @@ def parse(text: str) -> dict:
             errors.append({"line": i, "reason": "类别只能是 饮食/运动/睡眠"})
             continue
 
-        occurred = _parse_time(raw.get("日期时间") or "")
-        if not occurred:
-            errors.append({"line": i, "reason": "日期时间格式应为 2026-11-15 12:30"})
-            continue
-
-        value_text = (raw.get("数值") or "").strip()
-        try:
-            value = float(value_text) if value_text else None
-        except ValueError:
-            errors.append({"line": i, "reason": f"数值不是数字：{value_text}"})
-            continue
-
         source = (raw.get("来源") or "").strip() or "import"
         if source not in ("manual", "import"):
             errors.append({"line": i, "reason": "来源只能是 manual 或 import"})
@@ -108,23 +87,6 @@ def parse(text: str) -> dict:
             continue
         estimated = estimated_text in ("是", "true", "1")
 
-        kind = (raw.get("类型") or "").strip() or None
-        unit = (raw.get("单位") or "").strip() or DEFAULT_UNIT[category]
-        if kind == "weight" and (category != "diet" or unit != "kg" or value is None or value <= 0):
-            errors.append({"line": i, "reason": "体重记录必须使用饮食类别、正数数值和 kg 单位"})
-            continue
-
-        start_text = (raw.get("开始时间") or "").strip()
-        end_text = (raw.get("结束时间") or "").strip()
-        if bool(start_text) != bool(end_text):
-            errors.append({"line": i, "reason": "开始时间和结束时间需要同时填写"})
-            continue
-        start_at = _parse_time(start_text) if start_text else None
-        end_at = _parse_time(end_text) if end_text else None
-        if start_text and (not start_at or not end_at):
-            errors.append({"line": i, "reason": "开始时间或结束时间格式不正确"})
-            continue
-
         basis_text = (raw.get("估算依据") or "").strip()
         try:
             estimate_basis = json.loads(basis_text) if basis_text else None
@@ -135,18 +97,19 @@ def parse(text: str) -> dict:
             errors.append({"line": i, "reason": "估算依据必须是 JSON 对象"})
             continue
 
-        rows.append({
-            "category": category,
-            "occurred_at": occurred,
-            "value": value,
-            "unit": unit,
-            "source": source,
-            "estimated": estimated,
-            "estimate_basis": estimate_basis,
-            "kind": kind,
-            "start_at": start_at,
-            "end_at": end_at,
-            "note": (raw.get("说明") or "").strip(),
-        })
+        try:
+            record = RecordIn.model_validate({
+                "category": category, "occurred_at": raw["日期时间"].strip(),
+                "value": raw["数值"].strip() or None, "unit": raw["单位"],
+                "source": source, "estimated": estimated, "estimate_basis": estimate_basis,
+                "kind": raw.get("类型", "").strip() or None,
+                "start_at": raw.get("开始时间", "").strip() or None,
+                "end_at": raw.get("结束时间", "").strip() or None,
+                "note": raw["说明"].strip(),
+            })
+        except ValidationError as exc:
+            errors.append({"line": i, "reason": validation_message(exc)})
+            continue
+        rows.append(record.model_dump())
 
     return {"rows": rows, "errors": errors}
