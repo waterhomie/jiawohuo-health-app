@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1 0 334 100">
+  <defs>
+    <mask id="eyes" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100">
+      <rect width="100" height="100" fill="white"/>
+      <ellipse cx="55" cy="44" rx="4.2" ry="6.45" transform="rotate(1 55 44)"/>
+      <ellipse cx="69.6" cy="42.7" rx="4.2" ry="6.45" transform="rotate(1 69.6 42.7)"/>
+    </mask>
+  </defs>
+  <g fill="#2B55D6" transform="translate(0 1)">
+    <path d="M34 57C31 68 24 75 17 78C14 68 4 68 4 80C4 92 10 96 18 94C32 90 44 78 51 62Z M52 60C55 74 65 96 74 96C82 96 98 80 93 74C87 68 80 76 77 79Q69 70 69 55Z"/>
+    <path transform="rotate(-5 50 42)" mask="url(#eyes)" d="M3 37C3 34 7 35 10 34C15 33 16 23 24 20Q26 19 27 21C28 25 31 29 35 30C38 31 40 29 38 26C34 21 32 17 35 14Q38 10 43 10Q45 10 45 12C45 17 48 21 51 23C54 25 56 23 55 20C53 14 52 10 57 8Q62 5 67 8Q69 9 68 11C65 15 64 19 65 23C66 26 69 26 70 23C72 18 74 14 78 16C84 18 84 26 89 29C92 31 97 27 97 32C97 46 83 68 54 70C27 72 4 54 3 37Z"/>
+  </g>
+  <g transform="translate(117 19) scale(.63) translate(11 0) skewX(-6)" fill="none" stroke="#172035" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke-width="14.2" d="M45 8L51 20M11 25Q54 26 90 20M32 30Q24 44 10 49M68 29Q76 40 91 45"/>
+    <path stroke-width="15.6" d="M27 51Q45 83 91 89M69 50Q51 84 9 93"/>
+    <path transform="translate(111 0)" stroke-width="14.4" d="M11 18Q28 14 42 8M8 37Q61 34 91 32M28 16V81Q28 94 12 91M7 68L45 56M57 8Q58 65 78 87Q90 102 94 75M81 50Q69 76 44 92M80 9L90 16"/>
+    <path transform="translate(224 0)" stroke-width="14.3" d="M9 10L21 17M6 39L16 45M6 89Q14 79 20 67M40 18Q63 16 86 8M34 40L94 35M63 16V59M40 63L88 59L87 90L40 92Z"/>
+  </g>
+</svg>

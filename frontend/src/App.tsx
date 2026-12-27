@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
-import { Check, ChevronRight, HeartPulse, LayoutDashboard, Plus, Scale, Settings, Square, Timer, X } from "lucide-react";
+import { Check, ChevronRight, Plus, Scale, Settings, Square, Timer, X } from "lucide-react";
 import { DatePicker } from "@/components/DatePicker";
 import { Button } from "@/components/ui/button";
 import { AdvicePanel } from "@/components/AdviceCard";
 import { ErrorNotice, LoadingState } from "@/components/Feedback";
+import { JournalNav, type Page } from "@/components/JournalNav";
 import { RecordItem } from "@/components/RecordItem";
 import { TrendPreview } from "@/components/charts";
 import { CategoryHero, OverviewPanel } from "@/components/OverviewPanel";
@@ -21,16 +22,15 @@ import {
   createRecord, errorMessage, getGoals, getModelConfig, listRecords, putGoals, trends, updateRecord,
   type Category, type Goals, type HealthRecord, type ModelConfig, type NewRecord, type Trend,
 } from "./api";
-import { ICONS, TABS } from "./constants";
+import xiaojiao from "./assets/xiaojiao.svg";
+import { TABS } from "./constants";
 import { clock, nowTime, today } from "./lib/time";
 import { dayLabel, units, weekday, type Metric } from "./lib/metrics";
 import type { OverviewPeriod } from "./lib/overviewPeriod";
 
-type Page = "overview" | Category;
 type ViewData = { key: string; records?: HealthRecord[]; error?: string };
 type RecentData = { key: string; trend?: Trend; steps?: Trend; error?: string };
 const noGoals: Goals = { target_weight_kg: null, target_sleep_hours: null, target_exercise_minutes: null };
-const navItems = [{ key: "overview", label: "概览", icon: LayoutDashboard }, ...TABS.map((item) => ({ ...item, icon: ICONS[item.key] }))] as const;
 
 export default function App() {
   const todayDate = today();
@@ -249,16 +249,10 @@ export default function App() {
 
   return (
     <div className="journal-shell">
-      <nav aria-label="页面导航" className="journal-nav">
-        {navItems.map(({ key, label, icon: Icon }) => (
-          <button key={key} data-category={key} aria-current={page === key ? "page" : undefined} onClick={() => navigate(key)}>
-            <Icon aria-hidden="true" /><span>{label}</span>
-          </button>
-        ))}
-      </nav>
+      <JournalNav page={page} onChange={navigate} />
       <main key={page} className="journal-main" data-category={page}>
         {page === "overview" && <div className="journal-tools">
-          <div className="journal-brand"><span><HeartPulse aria-hidden="true" /></span>交我活</div>
+          <img className="journal-brand" src={xiaojiao} width="107" height="32" alt="交我活" />
           <button aria-label="导入记录" onClick={() => setImportOpen(true)}>导入</button>
           <button aria-label="导出记录" onClick={() => setExportOpen(true)}>导出</button>
           <button aria-label="设置" onClick={() => { setSheetError(""); setGoalsOpen(true); }}><Settings /></button>

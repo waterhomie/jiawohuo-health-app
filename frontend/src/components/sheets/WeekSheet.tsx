@@ -81,7 +81,7 @@ export function TrendSheet({ initial, date, goals, revision, model, onModelChang
       <div className="journal-segment" role="group" aria-label="趋势指标">
         {metrics.map((m) => <button key={m} aria-pressed={m === metric} onClick={() => setMetric(m)}>{names[m]}</button>)}
       </div>
-      <section className="journal-panel trend-main">
+      <section className="journal-panel trend-main" data-category={metric}>
         <div className="trend-switch">
           <strong><Icon />{daily ? names[metric] : title}</strong>
           <div className="journal-segment" role="group" aria-label="趋势时间范围">
