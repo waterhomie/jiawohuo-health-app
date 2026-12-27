@@ -1,16 +1,12 @@
 import { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
-import {
-  ArrowDownToLine, ArrowUpFromLine, CalendarDays, ChartNoAxesColumnIncreasing, Check, ChevronRight,
-  HeartPulse, LayoutDashboard, Play, Plus, Settings, Square, Timer, X,
-} from "lucide-react";
+import { ChartLine, Check, ChevronDown, ChevronRight, HeartPulse, LayoutDashboard, Plus, Scale, Settings, Square, Timer, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AdvicePanel } from "@/components/AdviceCard";
-import { InfoPopover } from "@/components/InfoPopover";
 import { ErrorNotice, LoadingState } from "@/components/Feedback";
 import { RecordItem } from "@/components/RecordItem";
-import { TrendBars } from "@/components/charts";
-import { OverviewPanel } from "@/components/OverviewPanel";
+import { SleepPreview } from "@/components/charts";
+import { CategoryHero, OverviewPanel } from "@/components/OverviewPanel";
 import { StepTrend } from "@/components/StepTrend";
 import { ExportSheet } from "@/components/sheets/ExportSheet";
 import { GoalsSheet } from "@/components/sheets/GoalsSheet";
@@ -19,19 +15,18 @@ import { ResetSheet } from "@/components/sheets/ResetSheet";
 import { RecordSheet } from "@/components/sheets/RecordSheet";
 import { SleepEditSheet } from "@/components/sheets/SleepEditSheet";
 import { ValueEditSheet } from "@/components/sheets/ValueEditSheet";
+import { TrendSheet } from "@/components/sheets/WeekSheet";
 import {
-  createRecord, deleteRecord, errorMessage, estimate, getGoals, listRecords, overview,
-  putGoals, trends, updateRecord, weightRecords, type Category, type Goals, type HealthRecord,
-  type NewRecord, type Overview, type Trend,
+  createRecord, errorMessage, estimate, getGoals, getModelConfig, listRecords, putGoals, trends, updateRecord,
+  type Category, type Goals, type HealthRecord, type ModelConfig, type NewRecord, type Trend,
 } from "./api";
-import { ICONS, TABS, scaleMaxFor } from "./constants";
+import { ICONS, TABS } from "./constants";
 import { clock, nowTime, today } from "./lib/time";
-import { overviewDateWindow, type OverviewPeriod } from "./lib/overviewPeriod";
+import { dayLabel, weekday, type Metric } from "./lib/metrics";
+import type { OverviewPeriod } from "./lib/overviewPeriod";
 
 type Page = "overview" | Category;
-type OverviewData = { summary: Overview; weights: HealthRecord[] };
-type CategoryData = { records: HealthRecord[]; trend: Trend; steps: Trend | null };
-type ViewData = { key: string; data?: OverviewData | CategoryData; error?: string };
+type ViewData = { key: string; records?: HealthRecord[]; sleep?: Trend; error?: string };
 const noGoals: Goals = { target_weight_kg: null, target_sleep_hours: null, target_exercise_minutes: null };
 const navItems = [{ key: "overview", label: "概览", icon: LayoutDashboard }, ...TABS.map((item) => ({ ...item, icon: ICONS[item.key] }))] as const;
 
@@ -39,12 +34,12 @@ export default function App() {
   const todayDate = today();
   const [date, setDate] = useState(today);
   const [page, setPage] = useState<Page>("overview");
-  const [period, setPeriod] = useState<OverviewPeriod>("week");
+  const [trend, setTrend] = useState<{ metric: Metric; period: OverviewPeriod } | null>(null);
   const [view, setView] = useState<ViewData | null>(null);
   const [revision, setRevision] = useState(0);
   const [goals, setGoals] = useState<Goals>(noGoals);
+  const [model, setModel] = useState<ModelConfig | null>(null);
   const [notice, setNotice] = useState("");
-  const [actionError, setActionError] = useState("");
   const [sheetError, setSheetError] = useState("");
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState<{ category: Category; weight: boolean; open: boolean } | null>(null);
@@ -53,8 +48,6 @@ export default function App() {
   const [exportOpen, setExportOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
   const [editing, setEditing] = useState<{ record: HealthRecord; open: boolean } | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
-  const [deleting, setDeleting] = useState(false);
   const [runStart, setRunStart] = useState<number | null>(() => {
     try {
       const saved = Number(sessionStorage.getItem("jiawohuo.runStart"));
@@ -68,13 +61,12 @@ export default function App() {
   const [runError, setRunError] = useState("");
 
   const current = TABS.find((item) => item.key === page);
-  const CategoryIcon = current ? ICONS[current.key] : HeartPulse;
-  const title = current?.title ?? "健康日记";
-  const viewKey = `${page}/${date}/${page === "overview" ? period : ""}`;
+  const isToday = date === todayDate;
+  const title = current?.label ?? (isToday ? "今天" : "日记");
+  const viewKey = `${page}/${date}`;
   const activeView = view?.key === viewKey ? view : null;
-  const overviewData = activeView?.data && "summary" in activeView.data ? activeView.data : null;
-  const categoryData = activeView?.data && "records" in activeView.data ? activeView.data : null;
-  const dateLabel = date === todayDate ? "今天" : new Date(`${date}T12:00:00`).toLocaleDateString("zh-CN", { month: "long", day: "numeric" });
+  const records = activeView?.records;
+  const entries = page === "exercise" ? records?.filter((row) => row.unit !== "步") : records;
 
   useEffect(() => {
     document.title = `${title} · 交我活`;
@@ -84,30 +76,23 @@ export default function App() {
     let active = true;
     async function load() {
       try {
-        let data: OverviewData | CategoryData;
-        if (page === "overview") {
-          const { days } = overviewDateWindow(date, period);
-          const [summary, weights] = await Promise.all([overview(days, date), weightRecords(days, date)]);
-          data = { summary, weights };
-        } else {
-          const [records, trend, steps] = await Promise.all([
-            listRecords(page, date), trends(page, 7, date),
-            page === "exercise" ? trends(page, 7, date, "步") : Promise.resolve(null),
-          ]);
-          data = { records: records.filter((record) => record.kind !== "weight"), trend, steps };
-        }
-        if (active) setView({ key: viewKey, data });
+        const [rows, sleep] = await Promise.all([
+          page === "overview" ? Promise.all(TABS.map(({ key }) => listRecords(key, date))).then((all) => all.flat()) : listRecords(page, date),
+          page === "sleep" ? trends("sleep", 7, date, "小时") : undefined,
+        ]);
+        if (active) setView({ key: viewKey, records: page === "overview" ? rows : rows.filter((row) => row.kind !== "weight").reverse(), sleep });
       } catch (error) {
         if (active) setView({ key: viewKey, error: `无法读取记录。${errorMessage(error)}` });
       }
     }
     void load();
     return () => { active = false; };
-  }, [page, date, period, viewKey, revision]);
+  }, [page, date, viewKey, revision]);
 
   useEffect(() => {
     let active = true;
     getGoals().then((next) => { if (active) setGoals(next); }).catch(() => undefined);
+    getModelConfig().then((next) => { if (active) setModel(next); }).catch(() => undefined);
     return () => { active = false; };
   }, []);
 
@@ -126,9 +111,8 @@ export default function App() {
   function navigate(next: Page, animate = true) {
     function changePage() {
       setPage(next);
+      setTrend(null);
       setNotice("");
-      setActionError("");
-      setConfirmDelete(null);
       window.scrollTo(0, 0);
     }
 
@@ -138,6 +122,16 @@ export default function App() {
     } else {
       changePage();
     }
+  }
+
+  function chooseDate(next: string) {
+    if (!next || next > todayDate) return;
+    setDate(next);
+    setNotice("");
+  }
+
+  function openTrend(metric: Metric, period: OverviewPeriod = "week") {
+    setTrend({ metric, period });
   }
 
   function openRecord(category: Category, weight = false) {
@@ -188,7 +182,7 @@ export default function App() {
       }
       await createRecord(payload);
       hideRecord();
-      if (payload.kind === "weight" && page !== "overview") navigate("overview", false);
+      if (payload.kind === "weight" && page !== "overview" && !trend) navigate("overview", false);
     }, payload.kind === "weight" ? "体重已保存。" : "记录已保存。");
   }
 
@@ -224,25 +218,9 @@ export default function App() {
     }
   }
 
-  async function remove(record: HealthRecord) {
-    if (confirmDelete !== record.id) {
-      setActionError("");
-      setConfirmDelete(record.id);
-      return;
-    }
-    if (deleting) return;
-    setDeleting(true);
-    setActionError("");
-    try {
-      await deleteRecord(record.id);
-      setConfirmDelete(null);
-      setNotice("记录已删除。");
-      refresh();
-    } catch (error) {
-      setActionError(`删除失败。${errorMessage(error)}`);
-    } finally {
-      setDeleting(false);
-    }
+  function onDeleted() {
+    setNotice("记录已删除。");
+    refresh();
   }
 
   function saveEdit(changes: Parameters<typeof updateRecord>[1]) {
@@ -259,171 +237,74 @@ export default function App() {
     }, "修改已保存。");
   }
 
-  const hasSteps = Boolean(categoryData?.steps?.recorded_days);
-  const hasTrend = categoryData && categoryData.trend.all_recorded_days > 0;
-  const showHeaderAdd = !categoryData || categoryData.records.length > 0 || hasTrend;
-  const showMainTrend = categoryData && categoryData.trend.recorded_days > 0 &&
-    !(hasSteps && categoryData.trend.unit === categoryData.steps?.unit);
-
   return (
     <div className="journal-shell">
-      <aside className="journal-sidebar" aria-label="导航与设置">
-        <button type="button" className="journal-brand" onClick={() => navigate("overview")}>
-          <span><HeartPulse className="size-5" aria-hidden="true" /></span>
-          <strong>交我活</strong>
-        </button>
-        <nav aria-label="页面导航" className="journal-nav">
-          {navItems.map(({ key, label, icon: Icon }) => (
-            <button key={key} type="button" data-category={key} aria-current={page === key ? "page" : undefined} onClick={() => navigate(key)}>
-              <Icon className="size-[19px]" aria-hidden="true" />
-              <span>{label}</span>
-            </button>
-          ))}
-        </nav>
-        <div className="journal-tools">
-          <Button variant="ghost" aria-label="导入记录" title="导入记录" onClick={() => setImportOpen(true)}><ArrowDownToLine /><span>导入</span></Button>
-          <Button variant="ghost" aria-label="导出记录" title="导出记录" onClick={() => setExportOpen(true)}><ArrowUpFromLine /><span>导出</span></Button>
-          <Button variant="ghost" aria-label="设置" title="设置" onClick={() => { setSheetError(""); setGoalsOpen(true); }}><Settings /><span>设置</span></Button>
-        </div>
-      </aside>
-
+      <nav aria-label="页面导航" className="journal-nav">
+        {navItems.map(({ key, label, icon: Icon }) => (
+          <button key={key} data-category={key} aria-current={page === key ? "page" : undefined} onClick={() => navigate(key)}>
+            <Icon aria-hidden="true" /><span>{label}</span>
+          </button>
+        ))}
+      </nav>
       <main key={page} className="journal-main" data-category={page}>
+        {page === "overview" && <div className="journal-tools">
+          <div className="journal-brand"><span><HeartPulse aria-hidden="true" /></span>交我活</div>
+          <button aria-label="导入记录" onClick={() => setImportOpen(true)}>导入</button>
+          <button aria-label="导出记录" onClick={() => setExportOpen(true)}>导出</button>
+          <button aria-label="设置" onClick={() => { setSheetError(""); setGoalsOpen(true); }}><Settings /></button>
+        </div>}
         <header className="journal-header">
-          <h1>{current && <span className="journal-quick-icon"><CategoryIcon className="size-5" aria-hidden="true" /></span>}{title}</h1>
-          <div className="journal-header-actions">
-            <div className="journal-date">
-              <CalendarDays className="size-4 shrink-0" aria-hidden="true" />
-              <input
-                aria-label={page === "sleep" ? "选择醒来日期" : "选择记录日期"}
-                type="date" value={date} max={todayDate}
-                onChange={(event) => {
-                  if (!event.target.value || event.target.value > todayDate) return;
-                  setDate(event.target.value);
-                  setNotice("");
-                  setActionError("");
-                  setConfirmDelete(null);
-                }}
-              />
-              {page === "sleep" && <InfoPopover label="睡眠日期说明">睡眠记录归入醒来的日期。</InfoPopover>}
-            </div>
-            {date !== todayDate && <Button type="button" variant="ghost" className="journal-utility" onClick={() => {
-              setDate(todayDate);
-              setNotice("");
-              setActionError("");
-              setConfirmDelete(null);
-            }}>今天</Button>}
-            {current && showHeaderAdd && <Button className="journal-primary" onClick={() => openRecord(current.key)}><Plus />{current.action}</Button>}
-          </div>
+          <h1>{title}</h1>
+          <label className="journal-date">
+            {date.slice(0, 4) !== todayDate.slice(0, 4) && `${date.slice(0, 4)} 年 `}{dayLabel(date)}　{weekday(date)}<ChevronDown />
+            <input aria-label={page === "sleep" ? "选择醒来日期" : "选择记录日期"} type="date" value={date} max={todayDate}
+              onClick={(e) => e.currentTarget.showPicker?.()} onChange={(e) => chooseDate(e.target.value)} />
+          </label>
+          {!isToday && <button onClick={() => chooseDate(todayDate)}>今天</button>}
         </header>
-
-        {notice && <div role="status" className="journal-notice"><Check className="size-4" />{notice}<Button variant="ghost" size="icon-sm" aria-label="关闭提示" onClick={() => setNotice("")}><X /></Button></div>}
-
-        {page === "overview" && (
-          <section className="journal-quick" aria-labelledby="quick-title">
-            <h2 id="quick-title">添加记录</h2>
-            <div className="journal-quick-grid">
-              {TABS.map((item) => {
-                const Icon = ICONS[item.key];
-                return (
-                  <button key={item.key} type="button" data-category={item.key} onClick={() => { navigate(item.key, false); openRecord(item.key); }}>
-                    <span className="journal-quick-icon"><Icon className="size-5" aria-hidden="true" /></span>
-                    <strong>{item.action}</strong>
-                    <span className="journal-quick-add"><Plus className="size-3.5" aria-hidden="true" /></span>
-                  </button>
-                );
-              })}
+        {notice && <div role="status" className="journal-notice"><Check />{notice}<button aria-label="关闭提示" onClick={() => setNotice("")}><X /></button></div>}
+        {page === "overview" && <section className="journal-quick-grid" aria-label="添加记录">
+          {TABS.map((item) => <button key={item.key} data-category={item.key} onClick={() => { navigate(item.key, false); openRecord(item.key); }}>
+            <img src={item.image} alt="" /><strong>{item.action}</strong>
+          </button>)}
+        </section>}
+        {!activeView && <LoadingState label="正在读取记录…" />}
+        <ErrorNotice message={activeView?.error} onRetry={() => { setView(null); refresh(); }} />
+        {records && page === "overview" && <OverviewPanel records={records} isToday={isToday} onTrend={openTrend} onCategory={navigate} />}
+        {records && current && <>
+          <CategoryHero category={current.key} records={records} isToday={isToday} sleepDays={activeView?.sleep?.days} onTrend={() => openTrend(current.key)} />
+          {page === "exercise" && <>
+            <StepTrend records={records} onOpen={() => openTrend("steps")} />
+            <div className="action-pair">
+              <Button onClick={() => openRecord("exercise")}><Plus />记运动</Button>
+              {runStart == null ? isToday && <Button variant="secondary" onClick={startRun}><Timer />跑步计时</Button> :
+                <Button variant="secondary" disabled={stoppingRun} onClick={() => void stopRun()}><Square />{clock(elapsed)} {stoppingRun ? "保存中…" : "结束并保存"}</Button>}
+            </div>
+            <ErrorNotice message={runError} />
+          </>}
+          <section aria-labelledby="records-title">
+            <div className="journal-section-heading">
+              <h2 id="records-title">{page === "sleep" ? "睡眠时段" : page === "diet" ? (isToday ? "今天吃了什么" : "当日饮食") : (isToday ? "今天的运动" : "当日运动")}</h2>
+              {page === "exercise" ? <button onClick={() => openTrend("exercise", "recent")}>近 7 天<ChevronRight /></button> :
+                <button onClick={() => openRecord(current.key)}><Plus />{current.action}</button>}
+            </div>
+            <div className="journal-panel journal-records">
+              {entries?.length ? entries.map((record) => <RecordItem key={record.id} record={record} onEdit={openEdit} onDeleted={onDeleted} />) :
+                <p className="journal-empty">{isToday ? "今天" : "当天"}还没有{page === "exercise" ? "计时运动" : current.label}记录</p>}
             </div>
           </section>
-        )}
-
-        {activeView?.error && <ErrorNotice message={activeView.error} onRetry={() => { setView(null); refresh(); }} />}
-
-        {page === "overview" && <AdvicePanel key={`${date}/${revision}`} category="overview" date={date} />}
-
-        {page === "overview" ? (
-          !activeView?.error && <OverviewPanel
-            period={period} onPeriodChange={(next) => { setPeriod(next); setConfirmDelete(null); setActionError(""); }} summary={overviewData?.summary ?? null}
-            weights={overviewData?.weights ?? []} loading={!activeView} goals={goals}
-            selectedDate={date} confirmingDelete={confirmDelete} deleting={deleting} deleteError={actionError}
-            onEditWeight={openEdit} onDeleteWeight={(record) => void remove(record)}
-            onCancelDelete={() => { setConfirmDelete(null); setActionError(""); }}
-            onAddWeight={() => openRecord("diet", true)} onOpenCategory={navigate}
-            onImport={() => setImportOpen(true)}
-          />
-        ) : current && (
-          <div className="journal-detail-grid">
-            <div className="journal-insights">
-              {page === "exercise" && (runStart != null || date === todayDate) && (
-                <div className="journal-panel">
-                  <div className="flex items-center justify-between gap-3">
-                    <h2 className="journal-panel-title"><Timer aria-hidden="true" />{runStart == null ? "跑步计时" : <span aria-label="跑步计时中" className="tabular-nums">{clock(elapsed)}</span>}</h2>
-                    {runStart == null
-                      ? <Button variant="outline" className="journal-utility" onClick={startRun}><Play />开始计时</Button>
-                      : <Button className="journal-utility" disabled={stoppingRun} onClick={() => void stopRun()}><Square />{stoppingRun ? "正在保存…" : "结束并保存"}</Button>}
-                  </div>
-                  {runError && <div className="mt-3"><ErrorNotice message={runError} /></div>}
-                </div>
-              )}
-
-              {categoryData && <AdvicePanel key={`${viewKey}/${revision}`} category={current.key} date={date} />}
-
-              {categoryData && hasTrend && (
-                <section aria-labelledby="trend-title" className="journal-panel">
-                  <div className="journal-section-heading">
-                    <h2 id="trend-title" className="journal-panel-title"><ChartNoAxesColumnIncreasing aria-hidden="true" />7 天趋势</h2>
-                  </div>
-                  {showMainTrend && (
-                    <div className="mt-3">
-                      <TrendBars trend={categoryData.trend} today={date} scaleMax={scaleMaxFor(page, goals, categoryData.trend.days.map((day) => day.total))} />
-                      {categoryData.trend.total > 0 && <p>合计 {Math.round(categoryData.trend.total).toLocaleString()} {categoryData.trend.unit}</p>}
-                      {page === "sleep" && goals.target_sleep_hours != null && <p>每晚目标 {goals.target_sleep_hours} 小时</p>}
-                      {categoryData.trend.rhythm && categoryData.trend.rhythm.samples > 0 && (
-                        <p>平均 {categoryData.trend.rhythm.avg_bedtime} 入睡 · {categoryData.trend.rhythm.avg_wake} 醒来</p>
-                      )}
-                    </div>
-                  )}
-                  {categoryData.steps && categoryData.steps.recorded_days > 0 && <StepTrend trend={categoryData.steps} selectedDate={date} />}
-                </section>
-              )}
-
-              {page === "diet" && (
-                <button type="button" className="journal-secondary-link" onClick={() => openRecord("diet", true)}>
-                  记录体重 <ChevronRight className="size-4" aria-hidden="true" />
-                </button>
-              )}
-            </div>
-
-            <section aria-labelledby="records-title" className="journal-records">
-              <div className="journal-section-heading">
-                <h2 id="records-title">{dateLabel}的记录</h2>
-                {categoryData && categoryData.records.length > 0 && <span>{categoryData.records.length} 条记录</span>}
-              </div>
-              {!activeView && <LoadingState label="正在读取记录…" />}
-              {categoryData && (categoryData.records.length ? (
-                <div className="grid gap-2.5">
-                  {categoryData.records.map((record) => <RecordItem
-                    key={record.id} record={record} confirming={confirmDelete === record.id}
-                    deleting={deleting} deleteError={actionError}
-                    onEdit={() => openEdit(record)} onDelete={() => void remove(record)}
-                    onCancelDelete={() => { setConfirmDelete(null); setActionError(""); }}
-                  />)}
-                </div>
-              ) : (
-                <div className="journal-empty">
-                  <span className="journal-quick-icon"><CategoryIcon className="size-6" aria-hidden="true" /></span>
-                  <h3>{dateLabel}还没有{current.label}记录</h3>
-                  {!showHeaderAdd && <Button className="journal-primary" onClick={() => openRecord(current.key)}><Plus />{current.action}</Button>}
-                </div>
-              ))}
-            </section>
-          </div>
-        )}
-        <footer className="journal-footer">
-          <p>健康记录与解读仅供参考，不作为医疗诊断依据。</p>
-          <p>更新于 <time dateTime="2026-12-01">2026.12.01</time></p>
-        </footer>
+          {activeView?.sleep && <SleepPreview trend={activeView.sleep} goal={goals.target_sleep_hours} onOpen={() => openTrend("sleep", "recent")} />}
+        </>}
+        <AdvicePanel key={`${date}/${revision}`} category={page} date={date} model={model} onModelChange={setModel} />
+        {page === "diet" && <div className="journal-links">
+          <button onClick={() => openTrend("weight")}><Scale />体重记录<ChevronRight /></button>
+          <button onClick={() => openTrend("diet", "recent")}><ChartLine />近 7 天<ChevronRight /></button>
+        </div>}
+        <footer className="journal-footer">健康记录与解读仅供参考，不作为医疗诊断依据。</footer>
       </main>
-
+      {trend && <TrendSheet initial={trend} date={date} goals={goals} revision={revision} model={model} onModelChange={setModel}
+        onClose={() => setTrend(null)} onView={(category, day) => { chooseDate(day); navigate(category, false); }}
+        onAddWeight={() => openRecord("diet", true)} onEdit={openEdit} onDeleted={onDeleted} />}
       {form && <RecordSheet open={form.open} onOpenChange={(open) => !open && closeSheet(hideRecord)}
         onOpenChangeComplete={(open) => { if (!open) setForm((previous) => previous?.open ? previous : null); }}
         category={form.category} initialWeight={form.weight} date={date} saving={saving} error={sheetError} onSubmit={submit} />}
@@ -437,7 +318,7 @@ export default function App() {
           onSave={saveEdit} saving={saving} error={sheetError} />
       ))}
       <GoalsSheet open={goalsOpen} onOpenChange={(open) => !open && closeSheet(() => setGoalsOpen(false))}
-        goals={goals} saving={saving} error={sheetError}
+        goals={goals} saving={saving} error={sheetError} onModelChange={setModel}
         onSave={(next) => void saveSheet(async () => { setGoals(await putGoals(next)); setGoalsOpen(false); }, "目标已保存。")}
         onReset={() => { setGoalsOpen(false); setResetOpen(true); }} />
       <ResetSheet open={resetOpen} onOpenChange={setResetOpen} onReset={() => { setGoals(noGoals); refresh(); }} />

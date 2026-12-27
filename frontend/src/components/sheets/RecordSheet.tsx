@@ -2,7 +2,6 @@ import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { InfoPopover } from "@/components/InfoPopover";
 import { ErrorNotice } from "@/components/Feedback";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import type { Category, NewRecord } from "@/api";
@@ -76,6 +75,7 @@ export function RecordSheet({
           <SheetDescription>{dateLabel}{isSleep ? "醒来" : ""}</SheetDescription>
         </SheetHeader>
         <form className="journal-form" noValidate onSubmit={submit} onChange={() => setValidation("")}>
+          {isMeal && <p className="sheet-hint">写下食物和分量，保存时在本机估算热量。未识别的食物也可以先记下来。</p>}
           {category === "diet" && (
             <div role="group" aria-label="记录类型" className="journal-segment">
               {([["餐食", false], ["体重", true]] as const).map(([label, weight]) => (
@@ -115,7 +115,7 @@ export function RecordSheet({
                   <Input id="wake" type="time" required value={wake} onChange={(event) => setWake(event.target.value)} disabled={saving} />
                 </div>
               </div>
-
+              <p className="sheet-hint">按醒来日记录。入睡时间晚于醒来时间时，自动按前一晚计算。</p>
             </div>
           ) : isMeal ? null : (
             <div className="grid gap-2">
@@ -126,10 +126,7 @@ export function RecordSheet({
             </div>
           )}
           <div className="grid gap-2">
-            <div className="journal-label-row">
-              <Label htmlFor="record-note">{isMeal ? "这餐吃了什么？" : "备注（选填）"}</Label>
-              {isMeal && <InfoPopover label="餐食记录说明">识别到常见食物时会估算热量。保存后可编辑数值。</InfoPopover>}
-            </div>
+            <Label htmlFor="record-note">{isMeal ? "这餐吃了什么？" : "备注（选填）"}</Label>
             <Input id="record-note" value={note} placeholder={isWeight ? "例如：晨起测量" : tab.hint}
               required={isMeal} onChange={(event) => setNote(event.target.value)} disabled={saving} />
           </div>

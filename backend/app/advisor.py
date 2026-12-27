@@ -182,13 +182,15 @@ def _facts(request: InterpretIn, records: list[Record], goals: Goals) -> tuple[l
     return summary, basis
 
 
-def build(request: InterpretIn, records: list[Record], goals: Goals) -> dict:
+def build(request: InterpretIn, records: list[Record], goals: Goals, *, local_only: bool = False) -> dict:
     if not records:
         return {"text": "所选范围没有相关记录。", "suggestion": "请调整解读日期或补充记录。",
                 "basis": [], "mock": True, "fallback_reason": "没有向模型发送请求。"}
     summary, basis = _facts(request, records, goals)
     result = {"basis": basis, "statistics": summary}
-    if not llm.configured():
+    if local_only:
+        reason = "仅在本机统计，未向模型发送请求。"
+    elif not llm.configured():
         reason = "尚未配置模型服务，请在设置中填写模型 ID 和 API 密钥。"
     else:
         try:

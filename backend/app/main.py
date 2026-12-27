@@ -224,8 +224,17 @@ def put_goals(payload: Goals) -> Goals:
     return payload
 
 
+@app.post("/api/interpret/preview", response_model=InterpretOut)
+def preview_interpretation(payload: InterpretIn) -> InterpretOut:
+    return _interpret(payload, local_only=True)
+
+
 @app.post("/api/interpret", response_model=InterpretOut)
 def interpret(payload: InterpretIn) -> InterpretOut:
+    return _interpret(payload, local_only=False)
+
+
+def _interpret(payload: InterpretIn, *, local_only: bool) -> InterpretOut:
     try:
         end = Date.fromisoformat(payload.date)
         start = end - timedelta(days=payload.days - 1)
@@ -238,7 +247,7 @@ def interpret(payload: InterpretIn) -> InterpretOut:
             (start.isoformat(), payload.date, payload.category, payload.category),
         ).fetchall()
     records = [_record_model(row) for row in rows]
-    return InterpretOut(**advisor.build(payload, records, get_goals()))
+    return InterpretOut(**advisor.build(payload, records, get_goals(), local_only=local_only))
 
 
 @app.get("/api/trends")
@@ -256,8 +265,8 @@ def trends(
     )
     params = [category, start, end_date.isoformat()]
     if unit is not None:
-        sql += " AND unit = ?"
-        params.append(unit)
+        sql += " AND COALESCE(NULLIF(unit, ''), ?) = ?"
+        params.extend([stats.UNIT[category], unit])
     with db.connect() as conn:
         rows = conn.execute(sql, params).fetchall()
     records = [_record_model(r) for r in rows]

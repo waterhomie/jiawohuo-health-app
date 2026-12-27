@@ -39,6 +39,16 @@ class TrendTests(unittest.TestCase):
         self.assertEqual(result["missing"], ["2026-11-19", "2026-11-21"])
         self.assertEqual(result["other_units"], [{"unit": "步", "total": 2400}])
 
+    def test_text_only_day_is_not_a_measured_zero(self):
+        result = stats.trend([
+            record(occurred_at="2026-11-20T08:00:00", value=None, note="步行"),
+            record(value=0),
+        ], 2, date(2026, 11, 21), "分钟")
+        self.assertEqual(result["all_recorded_days"], 2)
+        self.assertEqual(result["recorded_days"], 1)
+        self.assertEqual(result["missing"], ["2026-11-20"])
+        self.assertEqual(result["days"][1]["count"], 1)
+
     def test_mixed_exercise_counts_each_date_once_and_keeps_minutes_separate(self):
         steps = [record(occurred_at=f"2026-11-{day}T08:00:00", value=6000, unit="步") for day in range(16, 22)]
         end = date(2026, 11, 21)
@@ -281,7 +291,12 @@ class AdviceTests(unittest.TestCase):
                     "kind": kind, "unit": unit, "value": value, "note": "private-note"})
                 created.raise_for_status()
             request = {"category": "overview", "date": "2026-12-26", "days": 91}
+            with patch.object(llm, "configured", side_effect=AssertionError("preview must stay local")):
+                preview = client.post("/api/interpret/preview", json=request).json()
+            self.assertTrue(preview["mock"])
+            post.assert_not_called()
             result = client.post("/api/interpret", json=request).json()
+            self.assertEqual("\n".join(preview["statistics"]), post.call_args.kwargs["json"]["messages"][1]["content"])
             self.assertFalse(result["mock"])
             self.assertEqual(len(result["basis"]), 3)
             self.assertEqual(result["observation"], "对比")
@@ -523,6 +538,10 @@ class WeightRecordTests(unittest.TestCase):
                     self.assertEqual(single["categories"]["exercise"]["unit"], "步")
                     self.assertEqual(single["categories"]["exercise"]["all_recorded_days"], 1)
                     self.assertIsNone(single["extra_steps"])
+
+                    create("2026-11-21T08:00:00", 15, None, "run")
+                    minutes = client.get("/api/trends?category=exercise&days=4&end=2026-11-22&unit=分钟").json()
+                    self.assertEqual([day["total"] for day in minutes["days"]], [0, 45, 15, 0])
 
     def test_weight_validation_history_edit_and_food_aggregates(self):
         with TemporaryDirectory() as temp_dir:

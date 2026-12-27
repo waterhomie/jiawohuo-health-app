@@ -1,37 +1,13 @@
 import { useEffect, useState } from "react";
-import { InfoPopover } from "@/components/InfoPopover";
+import { ChevronRight, Cpu, Target, Trash2 } from "lucide-react";
 import { ErrorNotice } from "@/components/Feedback";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { checkModelConnection, errorMessage, getModelConfig, saveModelConfig, type Goals, type ModelCheck, type ModelConfig } from "../../api";
 
-export function GoalsSheet({
-  open,
-  onOpenChange,
-  goals,
-  onSave,
-  onReset,
-  saving,
-  error,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  goals: Goals;
-  onSave: (next: Goals) => void;
-  onReset: () => void;
-  saving: boolean;
-  error: string;
-}) {
-  const [weight, setWeight] = useState("");
-  const [sleep, setSleep] = useState("");
-  const [exercise, setExercise] = useState("");
+export function ModelSettings({ onModelChange }: { onModelChange: (config: ModelConfig) => void }) {
   const [modelCheck, setModelCheck] = useState<ModelCheck | null>(null);
   const [modelConfig, setModelConfig] = useState<ModelConfig | null>(null);
   const [modelBaseUrl, setModelBaseUrl] = useState("");
@@ -44,28 +20,16 @@ export function GoalsSheet({
   const modelChanged = modelConfig && (modelBaseUrl !== modelConfig.base_url || modelName !== modelConfig.model || Boolean(modelKey) || clearKey);
 
   useEffect(() => {
-    if (!open) return;
-    setWeight(goals.target_weight_kg != null ? String(goals.target_weight_kg) : "");
-    setSleep(goals.target_sleep_hours != null ? String(goals.target_sleep_hours) : "");
-    setExercise(
-      goals.target_exercise_minutes != null ? String(goals.target_exercise_minutes) : "",
-    );
-  }, [open, goals]);
-
-  useEffect(() => {
-    if (!open) return;
-    setModelKey("");
-    setClearKey(false);
-    setModelCheck(null);
-    setConfigMessage("");
-    getModelConfig()
-      .then((config) => {
-        setModelConfig(config);
-        setModelBaseUrl(config.base_url);
-        setModelName(config.model);
-      })
-      .catch(() => setConfigMessage("读取模型配置失败，请确认后端服务正在运行。"));
-  }, [open]);
+    let active = true;
+    getModelConfig().then((config) => {
+      if (!active) return;
+      setModelConfig(config);
+      setModelBaseUrl(config.base_url);
+      setModelName(config.model);
+      onModelChange(config);
+    }).catch(() => { if (active) setConfigMessage("读取模型配置失败，请确认后端服务正在运行。"); });
+    return () => { active = false; };
+  }, [onModelChange]);
 
   async function saveModelSettings() {
     setSavingConfig(true);
@@ -73,12 +37,11 @@ export function GoalsSheet({
     setModelCheck(null);
     try {
       const saved = await saveModelConfig({
-        base_url: modelBaseUrl,
-        model: modelName,
-        ...(modelKey ? { api_key: modelKey } : {}),
-        clear_api_key: clearKey,
+        base_url: modelBaseUrl, model: modelName,
+        ...(modelKey ? { api_key: modelKey } : {}), clear_api_key: clearKey,
       });
       setModelConfig(saved);
+      onModelChange(saved);
       setModelBaseUrl(saved.base_url);
       setModelName(saved.model);
       setModelKey("");
@@ -91,135 +54,93 @@ export function GoalsSheet({
     }
   }
 
-  return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="bottom" className="journal-sheet">
-        <SheetHeader><SheetTitle>设置</SheetTitle></SheetHeader>
-        <form
-          className="mt-4 grid gap-4"
-          onSubmit={(e) => {
-            e.preventDefault();
-            onSave({
-              target_weight_kg: weight ? Number(weight) : null,
-              target_sleep_hours: sleep ? Number(sleep) : null,
-              target_exercise_minutes: exercise ? Number(exercise) : null,
-            });
-          }}
-        >
-          <h3 className="font-semibold">我的目标</h3>
-          <div className="grid gap-2">
-            <Label htmlFor="goal-weight">目标体重（kg）</Label>
-            <Input
-              id="goal-weight"
-              type="number"
-              min="0.1"
-              step="0.1"
-              inputMode="decimal"
-              value={weight}
-              onChange={(e) => setWeight(e.target.value)}
-            />
-          </div>
-          <div className="grid gap-2">
-            <Label htmlFor="goal-sleep">每晚睡眠（小时）</Label>
-            <Input
-              id="goal-sleep"
-              type="number"
-              min="0.1"
-              step="0.1"
-              inputMode="decimal"
-              value={sleep}
-              onChange={(e) => setSleep(e.target.value)}
-            />
-          </div>
-          <div className="grid gap-2">
-            <Label htmlFor="goal-exercise">每天运动（分钟）</Label>
-            <Input
-              id="goal-exercise"
-              type="number"
-              min="0.1"
-              step="0.1"
-              inputMode="decimal"
-              value={exercise}
-              onChange={(e) => setExercise(e.target.value)}
-            />
-          </div>
-          <ErrorNotice message={error} />
-          <Button type="submit" disabled={saving}>{saving ? "保存中…" : "保存目标"}</Button>
-        </form>
-        <section className="mt-6 grid gap-3 border-t pt-4" onChange={() => { setModelCheck(null); setConfigMessage(""); }}>
-          <div className="journal-label-row">
-            <h3 className="font-semibold">模型服务</h3>
-            <InfoPopover label="模型配置说明">
-              需要 OpenAI 兼容服务的基础地址（通常以 /v1 结尾）和模型名称。密钥保存在本机系统凭据保管库。
-            </InfoPopover>
-          </div>
-          <div className="grid gap-2">
-            <Label htmlFor="llm-base-url">服务基础地址</Label>
-            <Input id="llm-base-url" type="url" value={modelBaseUrl} onChange={(event) => setModelBaseUrl(event.target.value)} placeholder="https://api.example.com/v1" />
-          </div>
-          <div className="grid gap-2">
-            <Label htmlFor="llm-model">模型 ID</Label>
-            <Input id="llm-model" value={modelName} onChange={(event) => setModelName(event.target.value)} placeholder="填写 API 文档中的 model 值" />
-            <p className="text-xs text-muted-foreground">填写服务商 API 文档中的 model 值，不是模型版本展示名。</p>
-          </div>
-          <div className="grid gap-2">
-            <Label htmlFor="llm-key">API 密钥</Label>
-            <Input
-              id="llm-key"
-              type="password"
-              autoComplete="new-password"
-              value={modelKey}
-              onChange={(event) => setModelKey(event.target.value)}
-              placeholder={modelConfig?.api_key_set ? "留空保留现有密钥" : undefined}
-            />
-          </div>
-          <label className="flex items-center gap-2 text-xs text-muted-foreground">
-            <input type="checkbox" checked={clearKey} onChange={(event) => setClearKey(event.target.checked)} />
-            清除已保存的密钥
-          </label>
-          {modelConfig?.environment_overrides.length ? (
-            <p className="rounded-md bg-muted p-2 text-xs text-muted-foreground">
-              后端环境变量 {modelConfig.environment_overrides.join("、")} 优先于页面配置；环境变量存在时需先在启动环境中修改它。
-            </p>
-          ) : null}
-          <Button type="button" disabled={savingConfig || checkingModel || !modelBaseUrl.trim() || !modelName.trim()} onClick={saveModelSettings}>
-            {savingConfig ? "保存中…" : "保存模型配置"}
-          </Button>
-          {configMessage && <p role="status" className="text-xs text-muted-foreground">{configMessage}</p>}
-          <div className="grid gap-2 border-t pt-3">
-            <div className="journal-label-row">
-              <Button
-                type="button"
-                variant="outline"
-                disabled={checkingModel || savingConfig || Boolean(modelChanged)}
-                onClick={async () => {
-                  setModelCheck(null);
-                  setCheckingModel(true);
-                  try {
-                    setModelCheck(await checkModelConnection());
-                  } catch (error) {
-                    setModelCheck({ status: "failed", message: `连接检查失败：${errorMessage(error)}` });
-                  } finally {
-                    setCheckingModel(false);
-                  }
-                }}
-              >
-                {checkingModel ? "检查中…" : "检查模型连接"}
-              </Button>
-              <InfoPopover label="连接检查说明">检查会发送一条测试消息，可能产生费用。测试消息不包含健康记录。</InfoPopover>
-            </div>
-            {modelChanged ? (
-              <p role="status" className="text-xs text-muted-foreground">请先保存修改，再检查模型连接。</p>
-            ) : modelCheck && (
-              <p role="status" className={modelCheck.status === "failed" ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>{modelCheck.message}</p>
-            )}
-          </div>
-        </section>
-        <section className="mt-4 grid gap-2 border-t pt-4">
-          <h3 className="text-sm font-medium">数据管理</h3>
-          <Button type="button" variant="destructive" onClick={onReset}>清空全部数据…</Button>
-        </section>
-      </SheetContent>
-    </Sheet>
-  );
+  async function check() {
+    setCheckingModel(true);
+    try {
+      setModelCheck(await checkModelConnection());
+    } catch (error) {
+      setModelCheck({ status: "failed", message: `连接检查失败：${errorMessage(error)}` });
+    } finally {
+      setCheckingModel(false);
+    }
+  }
+
+  return <section className="journal-form">
+    <p className="sheet-hint">使用兼容 Chat Completions 的服务。密钥保存在本机系统凭据保管库，只有本机可以修改配置。</p>
+    <fieldset className="journal-form" disabled={!modelConfig || savingConfig || checkingModel} onChange={() => { setModelCheck(null); setConfigMessage(""); }}>
+      <div className="grid gap-2">
+        <Label htmlFor="llm-base-url">服务基础地址</Label>
+        <Input id="llm-base-url" type="url" value={modelBaseUrl} onChange={(event) => setModelBaseUrl(event.target.value)} placeholder="https://api.example.com/v1" />
+      </div>
+      <div className="grid gap-2">
+        <Label htmlFor="llm-model">模型 ID</Label>
+        <Input id="llm-model" value={modelName} onChange={(event) => setModelName(event.target.value)} placeholder="填写 API 文档中的 model 值" />
+        <p className="sheet-hint">使用服务商 API 文档中的 model 值，不是模型版本展示名。</p>
+      </div>
+      <div className="grid gap-2">
+        <Label htmlFor="llm-key">API 密钥</Label>
+        <Input id="llm-key" type="password" autoComplete="new-password" value={modelKey} disabled={clearKey}
+          onChange={(event) => setModelKey(event.target.value)} placeholder={modelConfig?.api_key_set ? "留空保留现有密钥" : undefined} />
+      </div>
+      {modelConfig?.api_key_set && <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={clearKey} onChange={(event) => { setClearKey(event.target.checked); setModelKey(""); }} />清除已保存的密钥
+      </label>}
+      {!!modelConfig?.environment_overrides.length && <p className="sheet-hint">后端环境变量 {modelConfig.environment_overrides.join("、")} 优先于页面配置，请在启动环境中修改。</p>}
+      <Button disabled={!modelBaseUrl.trim() || !modelName.trim()} onClick={saveModelSettings}>{savingConfig ? "保存中…" : "保存模型配置"}</Button>
+    </fieldset>
+    {configMessage && <p role="status">{configMessage}</p>}
+    <div className="grid gap-2 border-t pt-3">
+      <p className="sheet-hint">检查会发送一条不含健康记录的测试消息，可能产生费用。</p>
+      <Button variant="outline" disabled={checkingModel || savingConfig || !modelConfig || !!modelChanged} onClick={check}>
+        {checkingModel ? "检查中…" : "检查模型连接"}
+      </Button>
+      {modelChanged ? <p role="status" className="sheet-hint">请先保存修改，再检查模型连接。</p> : modelCheck &&
+        <p role="status" className={modelCheck.status === "failed" ? "text-destructive" : "text-primary"}>{modelCheck.message}</p>}
+    </div>
+  </section>;
+}
+
+const goalFields = [
+  ["target_weight_kg", "weight", "目标体重（kg）"],
+  ["target_sleep_hours", "sleep", "每晚睡眠（小时）"],
+  ["target_exercise_minutes", "exercise", "每天运动（分钟）"],
+] as const;
+
+export function GoalsSheet({ open, onOpenChange, goals, onSave, onReset, onModelChange, saving, error }: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  goals: Goals;
+  onSave: (next: Goals) => void;
+  onReset: () => void;
+  onModelChange: (model: ModelConfig) => void;
+  saving: boolean;
+  error: string;
+}) {
+  const [page, setPage] = useState<"设置" | "我的目标" | "模型服务">("设置");
+  return <Sheet open={open} onOpenChange={onOpenChange} onOpenChangeComplete={(next) => { if (!next) setPage("设置"); }}>
+    <SheetContent side="bottom" className="journal-sheet">
+      <SheetHeader><SheetTitle>{page}</SheetTitle></SheetHeader>
+      {page === "设置" && <div className="journal-panel sheet-menu">
+        <button onClick={() => setPage("我的目标")}><Target /><span>我的目标<small>体重、睡眠和运动时长</small></span><ChevronRight /></button>
+        <button onClick={() => setPage("模型服务")}><Cpu /><span>模型服务<small>选择供应商、模型和密钥，检查连接</small></span><ChevronRight /></button>
+        <button className="text-destructive" onClick={onReset}><Trash2 /><span>清空全部数据…<small>查看影响范围后再确认</small></span><ChevronRight /></button>
+      </div>}
+      {page === "我的目标" && <form className="journal-form" onSubmit={(event) => {
+        event.preventDefault();
+        const fields = new FormData(event.currentTarget);
+        const next = { ...goals };
+        for (const [field] of goalFields) next[field] = fields.get(field) ? Number(fields.get(field)) : null;
+        onSave(next);
+      }}>
+        {goalFields.map(([field, name, label]) => <div className="grid gap-2" key={field}>
+          <Label htmlFor={`goal-${name}`}>{label}</Label>
+          <Input id={`goal-${name}`} name={field} type="number" min="0.1" step="0.1" inputMode="decimal" defaultValue={goals[field] ?? ""} placeholder="未设置" />
+        </div>)}
+        <ErrorNotice message={error} />
+        <Button type="submit" disabled={saving}>{saving ? "保存中…" : "保存目标"}</Button>
+      </form>}
+      {page === "模型服务" && <ModelSettings onModelChange={onModelChange} />}
+      {page !== "设置" && <Button variant="ghost" disabled={saving} onClick={() => setPage("设置")}>返回设置</Button>}
+    </SheetContent>
+  </Sheet>;
 }

@@ -1,14 +1,16 @@
-import { Activity, Moon, Utensils } from "lucide-react";
+import { Activity, Footprints, Moon, Scale, Utensils } from "lucide-react";
 import type { Category } from "./api";
-export { scaleMaxFor } from "./lib/chartScale";
+import diet from "./assets/diet.svg";
+import exercise from "./assets/exercise.svg";
+import sleep from "./assets/sleep.svg";
 
 export const TABS = [
-  { key: "diet", label: "饮食", title: "饮食记录", action: "记一餐", hint: "例如：午饭吃了米饭、鸡腿和青菜" },
-  { key: "exercise", label: "运动", title: "运动记录", action: "记一次运动", hint: "例如：晚饭后在公园散步" },
-  { key: "sleep", label: "睡眠", title: "睡眠记录", action: "记一晚睡眠", hint: "例如：夜里醒过一次" },
-] as const satisfies readonly { key: Category; label: string; title: string; action: string; hint: string }[];
+  { key: "diet", label: "饮食", action: "记一餐", image: diet, hint: "例如：午饭吃了米饭、鸡腿和青菜" },
+  { key: "exercise", label: "运动", action: "记运动", image: exercise, hint: "例如：晚饭后在公园散步" },
+  { key: "sleep", label: "睡眠", action: "记睡眠", image: sleep, hint: "例如：夜里醒过一次" },
+] as const satisfies readonly { key: Category; label: string; action: string; image: string; hint: string }[];
 
-export const ICONS = { diet: Utensils, exercise: Activity, sleep: Moon } as const;
+export const ICONS = { diet: Utensils, exercise: Activity, steps: Footprints, sleep: Moon, weight: Scale } as const;
 
 export const EXERCISE_KINDS = [
   { key: "run", label: "跑步", unit: "分钟" },
@@ -17,7 +19,5 @@ export const EXERCISE_KINDS = [
 ] as const;
 
 export const KIND_LABEL: Record<string, string> = {
-  run: "跑步",
-  walk: "步行",
-  other: "其他",
+  run: "跑步", walk: "步行", other: "其他运动", steps: "步数",
 };
