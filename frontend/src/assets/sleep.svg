@@ -1,8 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 68 50" fill="none">
-  <defs><linearGradient id="purplemoon" x1=".15" x2=".95" y1=".15" y2="1"><stop stop-color="#B1A2FF"/><stop offset="1" stop-color="#664CDD"/></linearGradient></defs>
-  <path d="M36 4a18.6 18.6 0 1 0 16 26A22 22 0 0 1 36 4" fill="url(#purplemoon)"/>
-  <path d="m47 4 1.8 6.2L55 12l-6 1.9-2 6-1.8-6.2L39 12l6-1.8ZM13 16l1.1 3.4 3.6 1-3.6 1.1-1.1 3.4-1.1-3.4-3.4-1.1 3.4-1Z" fill="#F1A32B"/>
-  <circle cx="58" cy="23" r="1.9" fill="#7C6FF1"/>
-  <path d="M29 45a6 6 0 0 1-.5-12q3-8 10-6a9 9 0 0 1 15 6c10 0 11 12 2 12Z" fill="#C0BCF7"/>
-  <path d="M19 43a5 5 0 1 1 1-10 9 9 0 0 1 16 1 5 5 0 1 1 4 9Z" fill="#ECEAFE"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 136 100" fill="none">
+  <defs>
+    <linearGradient id="face" x1=".25" x2=".7" y1="0" y2="1"><stop stop-color="#A092FF"/><stop offset="1" stop-color="#6351D9"/></linearGradient>
+    <linearGradient id="pillow" x1=".25" x2=".7" y1="0" y2="1"><stop stop-color="#D3C8FF"/><stop offset="1" stop-color="#A495F7"/></linearGradient>
+  </defs>
+  <ellipse cx="71" cy="92" rx="46" ry="4.7" fill="#5642AD" opacity=".13"/>
+  <path d="M18 66C21 57 39 68 68 68C100 68 113 58 119 65C125 71 118 77 121 84C125 96 110 93 103 92Q68 89 32 93C21 95 14 91 18 82Q21 78 18 66Z" fill="url(#pillow)"/>
+  <g transform="translate(19 18) rotate(6 50 42) scale(1 .84)">
+    <path fill="url(#face)" d="M3 37C3 34 7 35 10 34C15 33 16 23 24 20Q26 19 27 21C28 25 31 29 35 30C38 31 40 29 38 26C34 21 32 17 35 14Q38 10 43 10Q45 10 45 12C45 17 48 21 51 23C54 25 56 23 55 20C53 14 52 10 57 8Q62 5 67 8Q69 9 68 11C65 15 64 19 65 23C66 26 69 26 70 23C72 18 74 14 78 16C84 18 84 26 89 29C92 31 97 27 97 32C97 46 83 68 54 70C27 72 4 54 3 37Z"/>
+    <path d="M50 45Q55 51 61 45M70 45Q75 51 81 45" stroke="white" stroke-width="5.8" stroke-linecap="round"/>
+  </g>
+  <path d="M91 11 106 8 98 23 113 20" stroke="#6552CC" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M27 12Q29 23 39 24Q29 26 27 36Q25 26 15 24Q25 22 27 12Z M124 31Q125 37 132 39Q125 40 124 47Q122 40 116 39Q122 37 124 31Z" fill="#FFAD26"/>
 </svg>

@@ -108,8 +108,6 @@
   box-shadow: 0 6px 21px #1a356915;
 }
 .journal-nav button {
-  --nav-fill: none;
-  --nav-detail: currentColor;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -122,10 +120,9 @@
   font-weight: 540;
   line-height: 1.25;
 }
-.journal-nav svg { width: 1.58rem; height: 1.58rem; }
+.journal-nav svg { width: 1.875rem; height: 1.875rem; }
+.journal-nav button[aria-current] svg { color: var(--action); }
 .journal-nav button[aria-current] {
-  --nav-fill: currentColor;
-  --nav-detail: var(--selection);
   background: var(--selection);
   color: var(--selection-foreground);
   font-weight: 700;
