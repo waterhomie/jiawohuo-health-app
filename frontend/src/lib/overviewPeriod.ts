@@ -1,4 +1,4 @@
-export type OverviewPeriod = "week" | "month";
+export type OverviewPeriod = "week" | "month" | "recent";
 
 export type DateWindow = { start: string; end: string; days: number };
 
@@ -41,6 +41,7 @@ export function overviewDateWindow(end: string, period: OverviewPeriod): DateWin
   const [year, month, day] = end.split("-").map(Number);
   const selected = new Date(year, month - 1, day);
   const start = new Date(year, month - 1, period === "month" ? 1 : day);
+  if (period === "recent") start.setDate(start.getDate() - 6);
   if (period === "week") {
     const daysSinceMonday = (selected.getDay() + 6) % 7;
     start.setDate(selected.getDate() - daysSinceMonday);

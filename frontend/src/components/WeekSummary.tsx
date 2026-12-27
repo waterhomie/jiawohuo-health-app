@@ -1,23 +1,16 @@
-import { ChevronRight } from "lucide-react";
-import type { Category, Overview } from "../api";
-import { TABS } from "../constants";
+import type { TrendDay } from "@/api";
+import { dayStats, formatValue, type Metric } from "@/lib/metrics";
 
-/** 页头下面那一行：本周三类摘要，点开是详细概览。 */
-export function WeekSummary({ week, onOpen }: { week: Overview; onOpen: () => void }) {
-  const parts = TABS.map((t) => {
-    const d = week.categories[t.key as Category];
-    return `${t.label} ${d.recorded_days > 0 ? `${Math.round(d.total)} ${d.unit}` : "无记录"}`;
-  });
-
-  return (
-    <button
-      className="mb-4 flex w-full items-center justify-between rounded-xl border bg-card px-4 py-3 text-left transition-colors hover:bg-muted/50"
-      onClick={onOpen}
-    >
-      <span className="text-xs text-muted-foreground">
-        本周 {week.start.slice(5)}–{week.end.slice(5)} · {parts.join(" · ")}
-      </span>
-      <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
-    </button>
-  );
+export function WeekSummary({ days, metric, period }: { days: TrendDay[]; metric: Metric; period: string }) {
+  const stats = dayStats(days);
+  if (!stats) return null;
+  const entries = metric === "sleep" ? ["日均睡眠", "单日最长", "单日最短"] : ["记录日均", "单日最高", "单日最低"];
+  return <section>
+    <div className="journal-section-heading"><h2>{period}小结</h2><small>按有数值的 {stats.count} 天计算</small></div>
+    <dl className="journal-panel summary-list">
+      {[stats.mean, stats.max, stats.min].map((n, i) => <div key={entries[i]}>
+        <dt>{entries[i]}</dt><dd>{formatValue(n, metric)}</dd>
+      </div>)}
+    </dl>
+  </section>;
 }

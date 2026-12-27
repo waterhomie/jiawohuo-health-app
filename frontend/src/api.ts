@@ -117,8 +117,8 @@ export const deleteRecord = (id: string) =>
     if (!r.ok) return read<never>(r);
   });
 
-export const interpret = (category: Category | "overview", date: string, days: number) =>
-  fetch("/api/interpret", {
+export const interpret = (category: Category | "overview", date: string, days: number, mode: "preview" | "send") =>
+  fetch(mode === "send" ? "/api/interpret" : "/api/interpret/preview", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ category, date, days }),

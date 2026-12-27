@@ -36,8 +36,9 @@ def trend(records: list[Record], days: int, end: date, default_unit: str = "") -
         if unit != primary:
             others[unit] = others.get(unit, 0) + (r.value or 0)
             continue
-        buckets[day]["total"] += r.value or 0
-        buckets[day]["count"] += 1
+        if r.value is not None:
+            buckets[day]["total"] += r.value
+            buckets[day]["count"] += 1
 
     days_list = list(buckets.values())
     return {

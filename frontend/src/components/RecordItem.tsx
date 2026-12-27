@@ -1,106 +1,85 @@
-import { Pencil, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { ChevronRight, Moon, Pencil, Sunrise, Trash2 } from "lucide-react";
 import { ErrorNotice } from "@/components/Feedback";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import type { HealthRecord } from "@/api";
+import { deleteRecord, errorMessage, type HealthRecord } from "@/api";
 import { ICONS, KIND_LABEL } from "@/constants";
+import { dayLabel, formatValue } from "@/lib/metrics";
 
-export function RecordItem({
-  record,
-  confirming,
-  onEdit,
-  onDelete,
-  onCancelDelete,
-  deleting,
-  deleteError,
-}: {
+export function RecordItem({ record, onEdit, onDeleted }: {
   record: HealthRecord;
-  confirming: boolean;
-  onEdit: () => void;
-  onDelete: () => void;
-  onCancelDelete: () => void;
-  deleting: boolean;
-  deleteError?: string;
+  onEdit: (record: HealthRecord) => void;
+  onDeleted: () => void;
 }) {
-  const isSleep = record.category === "sleep";
-  const isWeight = record.category === "diet" && record.kind === "weight";
-  const Icon = ICONS[record.category];
-  const label = record.note || (isSleep ? "睡眠记录" : isWeight ? "体重记录"
-    : record.category === "exercise" ? KIND_LABEL[record.kind ?? ""] ?? "运动记录" : "餐食记录");
-  return (
-    <Card className="journal-record">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="flex min-w-0 flex-1 items-start gap-2.5">
-          <span className="journal-record-icon" data-category={record.category}><Icon className="size-4" aria-hidden="true" /></span>
-          <div className="min-w-0">
-            <h3 className="break-words text-sm font-semibold sm:text-base">{label}</h3>
-            <p className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-              {isSleep && record.start_at && record.end_at ? (
-                <span className="tabular-nums">
-                  {record.start_at.slice(11, 16)} → {record.end_at.slice(11, 16)}
-                </span>
-              ) : (
-                <span className="tabular-nums">{record.occurred_at.slice(11, 16)}</span>
-              )}
-              {record.category === "exercise" && record.kind && (
-                <Badge variant="outline">{KIND_LABEL[record.kind] ?? "其他"}</Badge>
-              )}
-              {isWeight && <Badge variant="outline">体重</Badge>}
-              {record.value != null ? (
-                <span className="tabular-nums">
-                  {record.estimated ? `约 ${record.value} ${record.unit ?? ""}` : `${record.value} ${record.unit ?? ""}`}
-                </span>
-              ) : (
-                !isSleep && <span>未填数值</span>
-              )}
-              {record.estimated && <Badge variant="secondary">估算</Badge>}
-              {record.source === "import" && <span>已导入</span>}
-            </p>
-          </div>
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const { category, start_at: start, end_at: end, estimate_basis: basis } = record;
+  const weight = record.kind === "weight";
+  const steps = record.unit === "步";
+  const Icon = ICONS[steps ? "steps" : category];
+  const label = record.note || (weight ? "体重" : category === "sleep" ? "睡眠" : category === "diet" ? "餐食" : KIND_LABEL[record.kind ?? ""] || "运动");
+  const time = record.occurred_at.slice(11, 16);
+  const source = record.source === "import" ? "导入" : "手记";
+
+  async function remove() {
+    setBusy(true);
+    try {
+      await deleteRecord(record.id);
+      onDeleted();
+    } catch (e) {
+      setError(`删除失败。${errorMessage(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <details className="journal-record" onToggle={(event) => {
+    if (!event.currentTarget.open) { setConfirm(false); setError(""); }
+  }}>
+    <summary>
+      {category === "sleep" && start && end ? <div className="sleep-window">
+        <div><strong>{dayLabel(start)}</strong><strong>{dayLabel(end)}</strong></div>
+        <div><Moon /><b>{start.slice(11, 16)}</b><i /><b>{end.slice(11, 16)}</b><Sunrise /></div>
+        <div><small>入睡</small><small>醒来</small></div>
+        <div><span>查看或编辑记录</span><ChevronRight /></div>
+      </div> : <div className="journal-row">
+        {category === "diet" ? <time dateTime={record.occurred_at}>{weight && <>{record.occurred_at.slice(5, 10)}<br /></>}{time}</time> :
+          <span className="metric-icon" data-category={steps ? "steps" : category}><Icon /></span>}
+        <span className="row-label"><strong>{label}</strong><small>
+          {category !== "diet" && `${start && end ? `${start.slice(11, 16)} – ${end.slice(11, 16)}` : time} · `}
+          {source}{record.estimated && " · 估算"}{basis && " · 查看依据"}
+        </small></span>
+        <strong className="record-amount">{record.value == null ? "未填数值" : category === "sleep" && record.unit === "小时" ? formatValue(record.value, "sleep") :
+          <>{record.value.toLocaleString("zh-CN")} <small>{record.unit}</small></>}</strong>
+        <ChevronRight aria-hidden="true" />
+      </div>}
+    </summary>
+    <div className="record-actions">
+      <p>{record.occurred_at.slice(0, 10)} · {source}{category === "exercise" && record.kind && KIND_LABEL[record.kind] && ` · ${KIND_LABEL[record.kind]}`}</p>
+      {record.note && <p className="text-sm text-foreground">{record.note}</p>}
+      {category === "sleep" && start && end && record.value != null && <p>{formatValue(record.value, "sleep")}</p>}
+      {basis && <div className="space-y-1">
+        <strong>估算依据</strong>
+        {basis.message && <p>{basis.message}</p>}
+        {basis.method && <p>{basis.method}</p>}
+        {basis.items?.map((item, index) => <p key={index}>
+          {item.name}：{item.portion_g} g × {Math.round(item.edible_fraction * 100)}% 可食部 × {item.kcal_per_100g} kcal/100 g ≈ {Math.round(item.energy_kcal)} kcal。{item.assumption}{" "}
+          <a className="underline" href={item.source_url} target="_blank" rel="noreferrer">数据来源</a>
+        </p>)}
+        {basis.source_name && <p>来源：{basis.source_name} {basis.source_url && <a className="underline" href={basis.source_url} target="_blank" rel="noreferrer">平台说明</a>}</p>}
+      </div>}
+      {confirm ? <>
+        <p className="text-sm text-foreground">删除这条记录？</p>
+        <div className="flex gap-2">
+          <Button variant="outline" disabled={busy} onClick={() => { setConfirm(false); setError(""); }}>取消</Button>
+          <Button variant="destructive" disabled={busy} onClick={() => void remove()}>{busy ? "删除中…" : "确认删除"}</Button>
         </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <Button variant="ghost" className="journal-record-edit" title="编辑记录" aria-label={`编辑：${label}`} disabled={deleting} onClick={onEdit}>
-            <Pencil className="size-4" /><span>编辑</span>
-          </Button>
-          <Button variant="ghost" className="size-9 text-muted-foreground" aria-label={`删除：${label}`} title="删除记录" disabled={deleting} onClick={onDelete}>
-            <Trash2 className="size-4" />
-          </Button>
-        </div>
-      </div>
-      {confirming && (
-        <div className="journal-reveal grid gap-2 rounded-xl bg-destructive/5 p-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm text-foreground">删除这条记录？</p>
-            <div className="flex gap-2">
-              <Button variant="ghost" disabled={deleting} onClick={onCancelDelete}>取消</Button>
-              <Button variant="destructive" disabled={deleting} onClick={onDelete}>{deleting ? "删除中…" : "确认删除"}</Button>
-            </div>
-          </div>
-          <ErrorNotice message={deleteError} />
-        </div>
-      )}
-      {record.estimate_basis && (
-        <details className="border-t pt-2 text-xs text-muted-foreground">
-          <summary className="w-fit cursor-pointer">查看估算依据</summary>
-          <div className="mt-2 space-y-1">
-            {record.estimate_basis.message && <p>{record.estimate_basis.message}</p>}
-            {record.estimate_basis.method && <p>{record.estimate_basis.method}</p>}
-            {record.estimate_basis.items?.map((item) => (
-              <p key={`${item.name}-${item.portion_g}`}>
-                {item.name}：{item.portion_g} g × {item.edible_fraction === 1 ? "100%" : `${Math.round(item.edible_fraction * 100)}%`} 可食部 × {item.kcal_per_100g} kcal/100 g ≈ {Math.round(item.energy_kcal)} kcal。{item.assumption}{" "}
-                <a className="underline underline-offset-2" href={item.source_url} target="_blank" rel="noreferrer">数据来源</a>
-              </p>
-            ))}
-            {record.estimate_basis.source_name && (
-              <p>
-                来源：{record.estimate_basis.source_name}{" "}
-                {record.estimate_basis.source_url && <a className="underline underline-offset-2" href={record.estimate_basis.source_url} target="_blank" rel="noreferrer">平台说明</a>}
-              </p>
-            )}
-          </div>
-        </details>
-      )}
-    </Card>
-  );
+        <ErrorNotice message={error} />
+      </> : <div className="flex gap-2">
+        <Button variant="outline" onClick={() => onEdit(record)}><Pencil />编辑</Button>
+        <Button variant="ghost" className="text-destructive" onClick={() => setConfirm(true)}><Trash2 />删除</Button>
+      </div>}
+    </div>
+  </details>;
 }

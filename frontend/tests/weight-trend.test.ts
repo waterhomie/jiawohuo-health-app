@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { overviewDateWindow } from "../src/lib/overviewPeriod.ts";
-import { weightChartGeometry, weightTrendDays } from "../src/lib/weightTrend.ts";
-import { stepScaleMax } from "../src/lib/chartScale.ts";
+import { weightTrendDays } from "../src/lib/weightTrend.ts";
+import { chartGeometry, stepScaleMax } from "../src/lib/chartScale.ts";
 
 const week = overviewDateWindow("2026-11-22", "week");
 
@@ -21,33 +21,24 @@ test("weight trend uses the latest measurement per day and leaves date gaps miss
   assert.deepEqual(days.filter((day) => day.count > 0).map((day) => [day.date, day.total]), [
     ["2026-11-18", 65.8], ["2026-11-20", 65.5],
   ]);
-  assert.deepEqual(weightChartGeometry(days).points.map((point) => point.date), ["2026-11-18", "2026-11-20"]);
+  const chart = chartGeometry(days, "weight")!;
+  assert.deepEqual(chart.segments.map((points) => points.length), [1, 1]);
+  assert.equal(chart.points[3].y, null);
 });
 
 test("weight chart geometry handles empty, one-point, and sparse periods", () => {
-  const empty = weightChartGeometry([
-    { date: "2026-11-20", total: 0, count: 0 },
-  ]);
-  assert.deepEqual(empty.points, []);
-  assert.equal(empty.min, null);
-  assert.equal(empty.max, null);
-
-  const single = weightChartGeometry([
-    { date: "2026-11-20", total: 65.3, count: 1 },
-  ]);
-  assert.equal(single.points.length, 1);
-  assert.match(single.path, /^M196,/);
-  assert.ok(Math.abs(single.points[0].y - 67) < 5);
-  assert.ok((single.min ?? 0) < 65.3);
-  assert.ok((single.max ?? 0) > 65.3);
-
-  const sparse = weightChartGeometry([
+  assert.equal(chartGeometry([{ date: "2026-11-20", total: 0, count: 0 }], "weight"), null);
+  const single = chartGeometry([{ date: "2026-11-20", total: 65.3, count: 1 }], "weight")!;
+  assert.equal(single.points[0].x, (single.left + single.right) / 2);
+  assert.ok(Math.abs(single.points[0].y! - (single.top + single.bottom) / 2) < 5);
+  assert.ok(single.min < 65.3 && single.max > 65.3);
+  const sparse = chartGeometry([
     { date: "2026-11-20", total: 65.5, count: 1 },
     { date: "2026-11-21", total: 0, count: 0 },
     { date: "2026-11-22", total: 65.2, count: 1 },
-  ]);
-  assert.equal(sparse.points.length, 2);
-  assert.match(sparse.path, /L350,/);
+    { date: "2026-11-23", total: 65.8, count: 1 },
+  ], "weight")!;
+  assert.deepEqual(sparse.segments.map((points) => points.length), [1, 2]);
 });
 
 test("step scale is independent of the exercise-minute scale", () => {

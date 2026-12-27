@@ -1,5 +1,4 @@
 import { useRef, useState } from "react";
-import { InfoPopover } from "@/components/InfoPopover";
 import { ErrorNotice } from "@/components/Feedback";
 import { errorMessage } from "@/api";
 import { Button } from "@/components/ui/button";
@@ -116,19 +115,18 @@ export function ImportSheet({
     >
       <SheetContent side="bottom" className="journal-sheet">
         <SheetHeader>
-          <div className="journal-label-row">
-            <SheetTitle>导入记录</SheetTitle>
-            <InfoPopover label="导入格式说明">
-              <p>CSV 支持日期时间、类别、数值、单位和备注。</p>
-              <p>Apple 健康 XML/ZIP 支持体重、步数、运动时长和睡眠时长。导入前可预览。</p>
-            </InfoPopover>
-          </div>
+          <SheetTitle>导入记录</SheetTitle>
+          <p className="sheet-hint">先预览，确认后才写入。重复记录会自动跳过。</p>
         </SheetHeader>
 
-        <div className="mt-4 grid gap-4">
-          <a href={templateUrl} download className="text-sm text-primary underline underline-offset-4">
-            下载 CSV 模板
-          </a>
+        <div className="grid gap-4">
+          <div className="journal-panel grid gap-3 py-4">
+            <p><strong>CSV 表格</strong></p>
+            <p className="sheet-hint">按模板填写日期时间、类别、数值、单位和说明。</p>
+            <a href={templateUrl} download className="text-sm font-medium text-primary">下载 CSV 模板</a>
+            <p className="border-t pt-3"><strong>Apple 健康 · XML / ZIP</strong></p>
+            <p className="sheet-hint">选择从 Apple 健康导出的文件，可导入体重、步数、运动和睡眠时长。</p>
+          </div>
 
           <div className="grid gap-2">
             <Label htmlFor="import-file">选择 CSV / XML / ZIP 文件</Label>
@@ -156,8 +154,8 @@ export function ImportSheet({
                 )}
               </p>
               <ul className="mt-2 space-y-1 text-xs text-muted-foreground">
-                {preview.sample.map((r) => (
-                  <li key={`${r.occurred_at}-${r.note}`}>
+                {preview.sample.map((r, index) => (
+                  <li className="[overflow-wrap:anywhere]" key={index}>
                     {r.occurred_at.slice(0, 16).replace("T", " ")} · {r.note || "（无说明）"} ·{" "}
                     {r.value ?? "-"} {r.unit}
                   </li>
