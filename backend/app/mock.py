@@ -88,6 +88,8 @@ COUNTS = dict(zip("一二三四五六七八九十", range(1, 11))) | {"两": 2}
 
 def _portions(text: str) -> list[tuple[dict, float]] | None:
     description = MEAL_PREFIX.sub("", text.strip().rstrip("。！!"))
+    description = re.sub(r"(半|[一二两三四五六七八九十])碗(?=(?:蒸)?米饭)",
+                         lambda m: ("0.5" if m[1] == "半" else m[1]) + "份", description)
     portions = []
     for part in re.split(r"[、,，;；+＋]|以及|还有|加上|和|与|及|加", description):
         part = part.strip()

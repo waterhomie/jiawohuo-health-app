@@ -56,6 +56,8 @@ Amount = Annotated[float, BeforeValidator(reject_boolean)]
 
 class EstimateItem(BaseModel):
     name: str
+    low_g: float | None = Field(default=None, gt=0)
+    high_g: float | None = Field(default=None, gt=0)
     portion_g: float = Field(gt=0)
     edible_fraction: float = Field(ge=0, le=1)
     kcal_per_100g: float = Field(ge=0)
@@ -65,6 +67,11 @@ class EstimateItem(BaseModel):
 
 
 class EstimateDetails(BaseModel):
+    title: str | None = None
+    input_type: Literal["photo", "text"] | None = None
+    model: str | None = None
+    low_kcal: int | None = Field(default=None, ge=0)
+    high_kcal: int | None = Field(default=None, ge=0)
     message: str | None = None
     method: str | None = None
     source_name: str | None = None
@@ -152,6 +159,20 @@ class EstimateIn(BaseModel):
     text: str = Field(max_length=1000)
 
 
+class MealEstimateIn(BaseModel):
+    text: str = Field(default="", max_length=500)
+    image: str = Field(default="", max_length=2_000_000)
+    service_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+    @model_validator(mode="after")
+    def one_meal(self):
+        if bool(self.text.strip()) == bool(self.image):
+            raise ValueError("请只提供一张照片或一段餐食描述。")
+        if self.image and not self.image.startswith("data:image/jpeg;base64,"):
+            raise ValueError("请选择处理后的 JPEG 照片。")
+        return self
+
+
 class EstimateOut(BaseModel):
     value: float | None
     matched: list[str]
@@ -166,13 +187,123 @@ class InterpretIn(BaseModel):
     priority: Category | None = None
 
 
+class SendInterpretIn(InterpretIn):
+    snapshot: str = Field(pattern=r"^[0-9a-f]{64}$")
+    service_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+QueryMetric = Literal["sleep", "bed", "wake", "short", "steps", "exercise", "diet", "meals", "weight"]
+QueryMode = Literal["summarize", "compare_periods", "compare_weekdays", "compare_short_sleep", "compare_levels"]
+Day = Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")]
+Fingerprint = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+
+
+class QueryPlan(BaseModel, extra="forbid", strict=True):
+    mode: QueryMode
+    start: Day
+    end: Day
+    metrics: list[QueryMetric] = Field(min_length=1, max_length=9)
+    weekdays_only: bool = False
+    split: Day | None = None
+    weekdays: list[Annotated[int, Field(ge=1, le=7)]] | None = Field(default=None, min_length=1, max_length=6)
+    by: Literal["sleep", "steps", "exercise", "diet", "weight"] | None = None
+
+    @model_validator(mode="after")
+    def validate_groups(self):
+        if (len(set(self.metrics)) != len(self.metrics)
+                or (self.mode == "compare_periods") != (self.split is not None)
+                or (self.mode == "compare_weekdays") != (self.weekdays is not None)
+                or (self.mode == "compare_levels") != (self.by is not None)
+                or (self.weekdays and len(set(self.weekdays)) != len(self.weekdays))):
+            raise ValueError("请检查分组方式和指标。")
+        return self
+
+
+class QuestionIn(BaseModel, extra="forbid", strict=True):
+    date: Day
+    days: int = Field(ge=1, le=92)
+    topic: Category | None = None
+    question: str = Field(min_length=1, max_length=300)
+    previous: QueryPlan | None = None
+    previous_id: Fingerprint | None = None
+    service_id: Fingerprint
+
+    @field_validator("question")
+    @classmethod
+    def clean_question(cls, text: str) -> str:
+        if not text.strip():
+            raise ValueError("请先写下想了解的问题。")
+        return text.strip()
+
+
+class PlanIn(QuestionIn):
+    snapshot: Fingerprint
+
+
+class AnswerIn(PlanIn):
+    plan: QueryPlan
+
+
+class QuestionPreview(BaseModel):
+    message: str
+    snapshot: str
+
+
+class QueryCell(BaseModel):
+    value: str
+    samples: dict[str, str]
+
+
+class QueryRow(BaseModel):
+    metric: QueryMetric
+    label: str
+    unit: str
+    cells: list[QueryCell]
+    change: str | None
+    delta: float | None = Field(default=None, exclude=True)
+    previous_delta: float | None = Field(default=None, exclude=True)
+    eligible: bool
+
+
+class QueryResult(QuestionPreview):
+    plan: QueryPlan
+    context_id: Fingerprint
+    comparisons: dict[QueryMetric, str]
+    groups: list[str]
+    rows: list[QueryRow]
+    notes: list[str]
+    model: str
+    elapsed_ms: int
+    total_tokens: int | None
+
+
+class QueryAnswer(BaseModel):
+    text: str
+    partial: bool = False
+    references: list[QueryMetric] = Field(min_length=1, max_length=3)
+    model: str
+    elapsed_ms: int
+    total_tokens: int | None
+
+
 class AdvicePoint(BaseModel):
     text: str
     suggestion: str
     evidence: list[str] = Field(default_factory=list)
 
 
+class Finding(BaseModel):
+    topic: Category
+    title: str
+    evidence: list[str]
+    reading: str
+    samples: dict[str, str]
+    deltas: dict[str, float] = Field(default_factory=dict, exclude=True)
+
+
 class InterpretOut(AdvicePoint):
+    findings: list[Finding] = Field(default_factory=list)
+    snapshot: str | None = None
     priority: Category | None = None
     others: dict[Category, AdvicePoint] = Field(default_factory=dict)
     observation: str | None = None
@@ -223,6 +354,7 @@ class ModelConfigIn(BaseModel):
 
 
 class ModelConfigOut(BaseModel):
+    service_id: str
     base_url: str = ""
     model: str = ""
     api_key_set: bool = False

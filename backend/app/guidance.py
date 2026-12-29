@@ -3,7 +3,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from statistics import median
 
-from app.schemas import AdvicePoint, Record
+from app.schemas import AdvicePoint, Finding, Record
 
 
 @dataclass
@@ -12,16 +12,17 @@ class Plan:
     alternative: str
     review: str
     anchors: tuple[str, ...] = ()
+    finding: Finding | None = None
 
 
 MEALS = {"早餐": "早餐", "早饭": "早餐", "午餐": "午餐", "午饭": "午餐", "中饭": "午餐",
          "晚餐": "晚餐", "晚饭": "晚餐", "加餐": "加餐", "夜宵": "夜宵"}
-MEAL_TAG = re.compile("|".join(MEALS))
+MEAL_TAG = re.compile("(?!午餐肉)(?:" + "|".join(MEALS) + ")")
 FOODS = re.compile(
     "番茄牛肉面|鸡蛋三明治|全麦吐司|蔬菜沙拉|番茄炒蛋|牛肉盖饭|香菇鸡腿饭|鸡肉饭|鸡肉卷|凉拌黄瓜|豆腐汤|紫菜汤|青菜汤|"
     "杂粮饭|米饭|糙米饭|燕麦|吐司|面包|面条|牛肉面|意面|玉米|红薯|杂粮粥|粥|包子|水饺|饺子|三明治|馒头|米粉|"
     "鸡蛋|鸡腿|鸡肉|牛肉|猪肉|烤鱼|鱼|虾仁|豆腐|豆浆|牛奶|酸奶|青菜|蔬菜|时蔬|黄瓜|番茄|西兰花|菠菜|胡萝卜|"
-    "紫菜|香菇|香蕉|苹果|橙子|水果|沙拉|咖啡|奶茶|可乐|蛋糕|坚果"
+    "紫菜|香菇|香蕉|苹果|橙子|水果|沙拉|咖啡|奶茶|可乐|蛋糕|坚果|藜麦|糙米|全谷物|全麦面包|豆类|豆制品|西红柿|土豆|生菜|花生"
 )
 VEGETABLE = re.compile("青菜|蔬菜|时蔬|黄瓜|菠菜|胡萝卜|西兰花|沙拉")
 ACTIVITY = re.compile("力量训练|综合训练|跑步机|跑步|步行|散步|快走|骑行|游泳|瑜伽|徒步|椭圆机|跳绳|羽毛球|篮球|拉伸")
@@ -38,6 +39,7 @@ def diet_plan(grouped: dict[str, list[Record]], summary: list[str]) -> Plan:
     words = Counter()
     portions = defaultdict(set)
     patterns = defaultdict(set)
+    dinners = defaultdict(set)
     combinations = {}
     recognized = 0
     for day, rows in grouped.items():
@@ -48,6 +50,9 @@ def diet_plan(grouped: dict[str, list[Record]], summary: list[str]) -> Plan:
             if foods:
                 recognized += 1
                 seen.update(dict.fromkeys(foods))
+                if tag == "晚餐":
+                    for food in foods:
+                        dinners[food].add(day)
                 ordered = combinations.setdefault((tag, frozenset(foods)), foods)
                 patterns[tag, ordered].add(day)
         words.update(seen.keys())
@@ -65,7 +70,15 @@ def diet_plan(grouped: dict[str, list[Record]], summary: list[str]) -> Plan:
         return Plan(AdvicePoint(text="单看数值不能判断一餐吃了什么，先试一种通用搭配。",
                                 suggestion="下一餐如果只有主食，可以加一份自己平时吃得惯的蔬菜。", evidence=[fact]),
                     "也可以把一餐里的部分精制主食换成自己能接受的全谷物。", "这周尝试了几餐新搭配，哪一种愿意再吃？")
-    if repeated:
+    dinner_count = max(map(len, dinners.values()), default=0)
+    if dinner_count >= 2:
+        leaders = [f for f, days in dinners.items() if len(days) == dinner_count]
+        tag, foods = "晚餐", (leaders[0],)
+        fact = f"{len(portions[tag])} 天的晚餐记录中，有 {dinner_count} 天提到{leaders[0]}。"
+        if len(leaders) > 1:
+            fact += f"{'、'.join(leaders[1:4])}等食物并列。"
+        summary.append("晚餐单项按日去重，不同配菜合并计数：" + fact)
+    elif repeated:
         tag, foods = repeated[0]
         label = "未标明餐次的饮食" if tag == "未标餐次" else tag
         fact = f"{len(portions[tag])} 天的{label}记录中，有 {len(patterns[tag, foods])} 天提到{'、'.join(foods)}。"
@@ -75,13 +88,26 @@ def diet_plan(grouped: dict[str, list[Record]], summary: list[str]) -> Plan:
         fact = f"{len(grouped)} 天的饮食记录中，有 {count} 天提到{food}。暂时看不出固定搭配。"
     name = "、".join(foods)
     meal = tag if tag != "未标餐次" else ""
-    other = next((f for t, f in repeated if meal and t == tag and f != foods), None)
+    other = next((f for t, f in repeated if meal and t == tag and not set(f).intersection(foods)), None)
+    finding = None
+    if meal and len(portions[tag]) >= 5 and other:
+        days = dinners[foods[0]] if dinner_count >= 2 else patterns[tag, foods]
+        swap = "、".join(other)
+        other_days = patterns[tag, other]
+        samples = {}
+        for d in sorted(days | other_days):
+            labels = [label for label, dates in ((name, days), (swap, other_days)) if d in dates]
+            samples[d] = f"{meal} · " + "；".join(labels)
+        finding = Finding(topic="diet", title=f"{meal}里反复出现的，不只有{name}",
+                          evidence=[fact, f"另有 {len(other_days)} 天的{meal}记录提到{swap}。"],
+                          reading=f"想换换口味时，{swap}就是记过的选择。菜名不能说明整餐的分量。",
+                          samples=samples)
     if any(f in ("奶茶", "可乐") for f in foods):
         why = "饮料的含糖量不一定相同，点单时可以从甜度下手。"
         action = f"下次选{name}时，如果饮料含糖，可以换成水或无糖茶。"
         alternative = "如果想保留原来的饮料，可以先选不另外加糖的版本。"
         review = "这周有几次点了不额外加糖的饮料，口味能接受吗？"
-        return Plan(AdvicePoint(text=why, suggestion=action, evidence=[fact]), alternative, review, foods)
+        return Plan(AdvicePoint(text=why, suggestion=action, evidence=[fact]), alternative, review, foods, finding)
     if VEGETABLE.search(name):
         why = "这份搭配里已经提到了蔬菜，可以从变化品种开始。"
         action = f"下次{meal}选{name}时，试着把其中一种蔬菜换成另一种当季菜。"
@@ -89,12 +115,13 @@ def diet_plan(grouped: dict[str, list[Record]], summary: list[str]) -> Plan:
         why = "单看饮品或点心看不出一餐的搭配，可以从食物种类入手。"
         action = f"下次{meal}选{name}时，如果还想吃点主食，可以搭配全麦面包。"
     else:
-        why = "这份餐食多次出现在记录里，保留喜欢的菜、换个搭配更容易坚持。" if repeated else "仅凭菜名看不出完整搭配，可以按实际情况决定。"
+        why = ("这份餐食多次出现在记录里，保留喜欢的菜、换个搭配更容易坚持。" if dinner_count >= 2 or repeated
+               else "仅凭菜名看不出完整搭配，可以按实际情况决定。")
         action = f"下次{meal}选{name}时，若配菜少，顺手加一碟青菜。"
     alternative = (f"也可以换成{meal}记录里出现过的{'、'.join(other)}。" if other else
                    "也可以把一餐里的部分精制主食换成自己吃得惯的全谷物。")
     return Plan(AdvicePoint(text=why, suggestion=action, evidence=[fact]), alternative,
-                f"这周再选{name}时，有几次换了搭配？哪种方便又合口味？", foods)
+                f"这周再选{name}时，有几次换了搭配？哪种方便又合口味？", foods, finding)
 
 
 def exercise_plan(grouped: dict[str, list[Record]], minutes: dict, steps: dict, goal: float | None,

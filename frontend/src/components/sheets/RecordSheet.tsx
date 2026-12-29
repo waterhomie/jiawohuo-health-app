@@ -4,7 +4,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ErrorNotice } from "@/components/Feedback";
 import { MealFields } from "@/components/MealFields";
-import { mealError, mealValue, type MealDraft } from "@/lib/meal";
+import { mealError, mealNote, mealValue, type MealDraft } from "@/lib/meal";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import type { Category, NewRecord } from "@/api";
 import { EXERCISE_KINDS, TABS } from "@/constants";
@@ -43,8 +43,8 @@ export function RecordSheet({
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving || meal.busy) return;
-    const description = (isMeal ? meal.note : note).trim();
+    if (saving || meal.busy || meal.reviewing) return;
+    const description = isMeal ? mealNote(meal) : note.trim();
     const amount = isMeal ? mealValue(meal) : value === "" ? null : Number(value);
     const issue = isMeal && mealError(meal);
     if (issue) return setValidation(issue);
@@ -82,7 +82,7 @@ export function RecordSheet({
           <SheetDescription>{dateLabel}{isSleep ? "醒来" : ""}</SheetDescription>
         </SheetHeader>
         <form className="journal-form" noValidate onSubmit={submit} onChange={() => setValidation("")}>
-          {category === "diet" && (
+          {category === "diet" && !meal.reviewing && (
             <div role="group" aria-label="记录类型" className="journal-segment">
               {([["餐食", false], ["体重", true]] as const).map(([label, weight]) => (
                 <button key={label} type="button" aria-pressed={weightMode === weight} disabled={saving || meal.busy} onClick={() => {
@@ -147,14 +147,14 @@ export function RecordSheet({
                 onChange={(event) => setNote(event.target.value)} disabled={saving} />
             </div>
           )}
-          {!isSleep && (
+          {!isSleep && !meal.reviewing && (
             <div className="grid gap-2">
               <Label htmlFor="record-time">记录时间</Label>
               <Input id="record-time" type="time" required value={time} onChange={(event) => setTime(event.target.value)} disabled={saving} />
             </div>
           )}
           <ErrorNotice message={validation || error} />
-          <Button type="submit" className="journal-primary w-full" disabled={saving || meal.busy}>{saving ? "保存中…" : "保存记录"}</Button>
+          {!meal.reviewing && <Button type="submit" className="journal-primary w-full" disabled={saving || meal.busy}>{saving ? "保存中…" : "保存记录"}</Button>}
         </form>
       </SheetContent>
     </Sheet>

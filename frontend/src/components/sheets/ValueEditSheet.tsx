@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MealFields } from "@/components/MealFields";
-import { mealChange, mealError, type MealDraft } from "@/lib/meal";
+import { mealChange, mealError, splitMeal, type MealDraft } from "@/lib/meal";
 import { ErrorNotice } from "@/components/Feedback";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import type { HealthRecord, updateRecord } from "@/api";
@@ -21,7 +21,7 @@ export function ValueEditSheet({
 }) {
   const [value, setValue] = useState(record.value == null ? "" : String(record.value));
   const isMeal = record.category === "diet" && record.kind !== "weight";
-  const [meal, setMeal] = useState<MealDraft>({ note: record.note, manual: value });
+  const [meal, setMeal] = useState<MealDraft>(() => ({ ...splitMeal(record.note), manual: value }));
   const [note, setNote] = useState(record.note);
   const [validation, setValidation] = useState("");
   const weight = record.kind === "weight";
@@ -38,11 +38,11 @@ export function ValueEditSheet({
         </SheetHeader>
         <form className="journal-form" noValidate onChange={() => setValidation("")} onSubmit={(event) => {
           event.preventDefault();
-          if (saving || meal.busy) return;
+          if (saving || meal.busy || meal.reviewing) return;
           if (isMeal) {
             const issue = mealError(meal, true);
             if (issue) return setValidation(issue);
-            onSave(mealChange(meal, record.value));
+            onSave(mealChange(meal, record.value, record.note));
             return;
           }
           const nextValue = value === "" ? null : Number(value);
@@ -68,7 +68,7 @@ export function ValueEditSheet({
             </div>
           </>}
           <ErrorNotice message={validation || error} />
-          <Button type="submit" className="journal-primary" disabled={saving || meal.busy}>{saving ? "保存中…" : "保存修改"}</Button>
+          {!meal.reviewing && <Button type="submit" className="journal-primary" disabled={saving || meal.busy}>{saving ? "保存中…" : "保存修改"}</Button>}
         </form>
       </SheetContent>
     </Sheet>

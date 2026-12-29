@@ -1,5 +1,6 @@
 """交我活：健康记录、本机统计和可选的模型解读。"""
 
+import hashlib
 import ipaddress
 import json
 import sqlite3
@@ -13,8 +14,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
-from app import advisor, apple_health, db, importer, llm, mock, stats
+from app import advisor, apple_health, db, importer, llm, meals, mock, query_agent, stats
 from app.schemas import (
+    AnswerIn,
     Category,
     EstimateIn,
     EstimateOut,
@@ -25,6 +27,13 @@ from app.schemas import (
     ImportResult,
     InterpretIn,
     InterpretOut,
+    MealEstimateIn,
+    PlanIn,
+    QueryAnswer,
+    QueryResult,
+    QuestionIn,
+    QuestionPreview,
+    SendInterpretIn,
     Record,
     RecordIn,
     RecordPatch,
@@ -225,6 +234,21 @@ def estimate(payload: EstimateIn) -> EstimateOut:
     return EstimateOut(**mock.estimate(payload.text))
 
 
+@app.post("/api/estimate/ai", response_model=EstimateOut)
+def estimate_meal(payload: MealEstimateIn) -> EstimateOut:
+    try:
+        return EstimateOut(**meals.estimate(payload))
+    except llm.ModelChanged:
+        raise HTTPException(status_code=409, detail="模型配置已变化，未发送。请重新核对模型和地址。") from None
+    except llm.ModelServiceError as exc:
+        hint = str(exc)
+        if payload.image and hint.startswith(("HTTP 400", "HTTP 422")):
+            hint = "当前服务未接受照片，请确认模型支持图片输入，或改用文字估算。"
+        raise HTTPException(status_code=400, detail=hint) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+
+
 @app.get("/api/goals", response_model=Goals)
 def get_goals() -> Goals:
     with db.connect() as conn:
@@ -264,7 +288,7 @@ def preview_interpretation(payload: InterpretIn) -> InterpretOut:
 
 
 @app.post("/api/interpret", response_model=InterpretOut)
-def interpret(payload: InterpretIn) -> InterpretOut:
+def interpret(payload: SendInterpretIn) -> InterpretOut:
     return _interpret(payload, local_only=False)
 
 
@@ -277,7 +301,59 @@ def _interpret(payload: InterpretIn, *, local_only: bool) -> InterpretOut:
             (start, payload.date, payload.category, payload.category),
         ).fetchall()
     records = [_record_model(row) for row in rows]
-    return InterpretOut(**advisor.build(payload, records, get_goals(), local_only=local_only))
+    goals = get_goals()
+    inputs = [payload.category, payload.date, payload.days, payload.priority,
+              goals.model_dump(), [r.model_dump() for r in records]]
+    if payload.category == "overview":
+        inputs.append("overview-findings-1")
+    snapshot = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+    service_id = None
+    if isinstance(payload, SendInterpretIn):
+        if payload.snapshot != snapshot:
+            raise HTTPException(status_code=409, detail="记录或目标已变化，未发送。请重新打开解读并核对摘要。")
+        service_id = payload.service_id
+        if llm.public_config()["service_id"] != service_id:
+            raise HTTPException(status_code=409, detail="模型配置已变化，未发送。请重新打开解读并确认服务。")
+    try:
+        result = advisor.build(payload, records, goals, local_only=local_only, service_id=service_id)
+    except llm.ModelChanged:
+        raise HTTPException(status_code=409, detail="模型配置已变化，未发送。请重新打开解读并确认服务。") from None
+    return InterpretOut(**result, snapshot=snapshot)
+
+
+@app.post("/api/interpret/question/preview", response_model=QuestionPreview)
+def preview_question(payload: QuestionIn):
+    return _question(payload)
+
+
+@app.post("/api/interpret/question/plan", response_model=QueryResult)
+def plan_question(payload: PlanIn):
+    return _question(payload)
+
+
+@app.post("/api/interpret/question/answer", response_model=QueryAnswer)
+def answer_question(payload: AnswerIn):
+    return _question(payload)
+
+
+def _question(payload: QuestionIn):
+    first, last = _date_window(payload.date, payload.days)
+    if last > Date.today():
+        raise HTTPException(status_code=422, detail="截止日期不能晚于今天。")
+    with db.connect() as conn:
+        rows = conn.execute(
+            "SELECT id, category, occurred_at, value, unit, kind, start_at, end_at, created_at FROM records"
+            " WHERE substr(occurred_at, 1, 10) BETWEEN ? AND ? AND (? OR kind IS NOT 'weight')"
+            " ORDER BY occurred_at, rowid", (first, payload.date, query_agent.allow_weight(payload)),
+        ).fetchall()
+    try:
+        return query_agent.run(payload, [_record_model(row) for row in rows], Date.fromisoformat(first), last)
+    except (llm.ModelChanged, query_agent.Changed):
+        raise HTTPException(status_code=409, detail="记录、条件或模型配置已变化，未发送。请重新核对。") from None
+    except llm.ModelServiceError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
 
 
 @app.get("/api/trends")
