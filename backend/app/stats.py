@@ -113,8 +113,18 @@ def _minutes_of_day(iso: str) -> float:
 def sleep_rhythm(records: list[Record]) -> dict:
     """以中午为界，合并午夜前后的入睡时刻。"""
     bedtimes, wakes = [], []
+    primary: dict[str, Record] = {}
+    for r in records:
+        if r.start_at and r.end_at:
+            day = r.end_at[:10]
+            if day not in primary or (r.value or 0) > (primary[day].value or 0):
+                primary[day] = r
     for r in records:
         if not (r.start_at and r.end_at):
+            continue
+        # 作息不混入同日另一次短睡；同一时段的重叠手记仍按原样取平均。
+        main = primary[r.end_at[:10]]
+        if r.end_at <= main.start_at or r.start_at >= main.end_at:
             continue
         try:
             bed = _minutes_of_day(r.start_at)

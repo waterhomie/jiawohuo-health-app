@@ -75,7 +75,7 @@ export function ModelSettings({ onModelChange }: { onModelChange: (config: Model
       <div className="grid gap-2">
         <Label htmlFor="llm-model">模型 ID</Label>
         <Input id="llm-model" value={modelName} onChange={(event) => setModelName(event.target.value)} placeholder="填写 API 文档中的 model 值" />
-        <p className="sheet-hint">使用服务商 API 文档中的 model 值，不是模型版本展示名。</p>
+        <p className="sheet-hint">请填写服务商的模型 ID。拍照估算还需模型支持图片输入，文字连通不代表能识图。</p>
       </div>
       <div className="grid gap-2">
         <Label htmlFor="llm-key">API 密钥</Label>

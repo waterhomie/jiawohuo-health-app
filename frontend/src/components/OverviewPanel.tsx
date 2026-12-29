@@ -1,6 +1,7 @@
 import { ChevronRight } from "lucide-react";
 import type { Category, HealthRecord, TrendDay } from "@/api";
-import { ICONS, TABS } from "@/constants";
+import { MetricIcon } from "@/components/MetricIcon";
+import { TABS } from "@/constants";
 import { amount, dailyMetric, duration, metrics, names, units, type Metric } from "@/lib/metrics";
 
 export function MetricValue({ value, metric }: { value: number | null; metric: Metric }) {
@@ -42,13 +43,12 @@ export function OverviewPanel({ records, isToday, onTrend, onCategory }: {
     </div>
     <div className="journal-overview-data journal-panel">
       {metrics.map((metric) => {
-        const Icon = ICONS[metric];
         const { rows, total, last } = dailyMetric(records, metric);
         const label = metric === "sleep" && isToday && rows.length === 1 && last?.start_at && last.start_at.slice(0, 10) !== last.occurred_at.slice(0, 10)
           ? "昨夜睡眠" : metric === "exercise" ? "计时运动" : names[metric];
         return <button key={metric} data-category={metric} className="journal-row"
           onClick={() => metric === "weight" || metric === "steps" ? onTrend(metric) : onCategory(metric)}>
-          <span className="metric-icon"><Icon aria-hidden="true" /></span>
+          <span className="metric-icon"><MetricIcon metric={metric} /></span>
           <span className="row-label"><strong>{label}</strong><small>{description(metric, rows, last)}</small></span>
           <MetricValue value={total} metric={metric} />
           <ChevronRight aria-hidden="true" />

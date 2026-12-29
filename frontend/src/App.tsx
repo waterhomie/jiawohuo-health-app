@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
-import { Check, ChevronRight, Plus, Scale, Settings, Square, Timer, X } from "lucide-react";
+import { Check, ChevronRight, Plus, Settings, Square, Timer, X } from "lucide-react";
 import { DatePicker } from "@/components/DatePicker";
 import { Button } from "@/components/ui/button";
 import { AdvicePanel } from "@/components/AdviceCard";
@@ -9,6 +9,7 @@ import { JournalNav, type Page } from "@/components/JournalNav";
 import { RecordItem } from "@/components/RecordItem";
 import { TrendPreview } from "@/components/charts";
 import { CategoryHero, OverviewPanel } from "@/components/OverviewPanel";
+import { MetricIcon } from "@/components/MetricIcon";
 import { StepTrend } from "@/components/StepTrend";
 import { ExportSheet } from "@/components/sheets/ExportSheet";
 import { GoalsSheet } from "@/components/sheets/GoalsSheet";
@@ -303,9 +304,13 @@ export default function App() {
             onMetricChange={page === "exercise" ? setExerciseMetric : undefined} onOpen={(selected) => openTrend(selected, "recent")} />}
         </>}
         <AdvicePanel key={`${date}/${revision}`} category={page} date={date} period={page === "overview" ? undefined : "recent"}
-          model={model} onModelChange={setModel} />
+          model={model} onModelChange={setModel} onView={(category, day) => {
+            chooseDate(day);
+            if (category === "weight" || category === "steps") openTrend(category, "recent");
+            else navigate(category, false);
+          }} />
         {page === "diet" && <div className="journal-links">
-          <button onClick={() => openTrend("weight")}><Scale />体重记录<ChevronRight /></button>
+          <button onClick={() => openTrend("weight")}><MetricIcon metric="weight" />体重记录<ChevronRight /></button>
         </div>}
         <footer className="journal-footer">健康记录与解读仅供参考，不作为医疗诊断依据。</footer>
       </main>

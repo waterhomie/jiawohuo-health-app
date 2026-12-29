@@ -2,6 +2,13 @@ export type Category = "diet" | "exercise" | "sleep";
 
 export type EstimateBasis = {
   status: "estimated" | "unsupported";
+  title?: string;
+  input_type?: "text" | "photo";
+  model?: string;
+  elapsed_ms?: number;
+  total_tokens?: number | null;
+  low_kcal?: number;
+  high_kcal?: number;
   message?: string;
   method?: string;
   source_name?: string;
@@ -9,6 +16,8 @@ export type EstimateBasis = {
   items?: {
     name: string;
     portion_g: number;
+    low_g?: number;
+    high_g?: number;
     edible_fraction: number;
     edible_g: number;
     kcal_per_100g: number;
@@ -79,7 +88,17 @@ export type AdvicePoint = {
   evidence: string[];
 };
 
+export type Finding = {
+  topic: Category;
+  title: string;
+  evidence: string[];
+  reading: string;
+  samples: Record<string, string>;
+};
+
 export type Interpret = AdvicePoint & {
+  findings: Finding[];
+  snapshot: string;
   priority: Category | null;
   others: Partial<Record<Category, AdvicePoint>>;
   alternative: string | null;
@@ -94,10 +113,13 @@ export type Interpret = AdvicePoint & {
   fallback_reason: string | null;
 };
 
+export class ConfirmationChanged extends Error {}
+
 async function read<T>(res: Response): Promise<T> {
   if (!res.ok) {
     if (res.status >= 500) throw new Error("暂时无法连接服务，请稍后重试。");
     const body = await res.json().catch(() => null);
+    if (res.status === 409) throw new ConfirmationChanged(body?.detail || "信息已变化，未发送。请重新确认。");
     if (typeof body?.detail === "string") throw new Error(body.detail);
     if (res.status === 422) throw new Error("请检查填写的内容后重试。");
     throw new Error("请求未完成，请重试。");
@@ -125,12 +147,74 @@ export const deleteRecord = (id: string) =>
     if (!r.ok) return read<never>(r);
   });
 
-export const interpret = (category: Category | "overview", date: string, days: number, mode: "preview" | "send", priority: Category | null) =>
-  fetch(mode === "send" ? "/api/interpret" : "/api/interpret/preview", {
+export const interpret = (category: Category | "overview", date: string, days: number, priority: Category | null,
+  confirmation?: { snapshot: string; service_id: string }) =>
+  fetch(confirmation ? "/api/interpret" : "/api/interpret/preview", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ category, date, days, priority }),
+    body: JSON.stringify({ category, date, days, priority, ...confirmation }),
   }).then((r) => read<Interpret>(r));
+
+export type QueryMetric = "sleep" | "bed" | "wake" | "short" | "steps" | "exercise" | "diet" | "meals" | "weight";
+
+export type QueryPlan = {
+  mode: "summarize" | "compare_periods" | "compare_weekdays" | "compare_short_sleep" | "compare_levels";
+  start: string;
+  end: string;
+  metrics: QueryMetric[];
+  weekdays_only: boolean;
+  split: string | null;
+  weekdays: number[] | null;
+  by: QueryMetric | null;
+};
+
+export type Question = {
+  date: string;
+  days: number;
+  topic: Category | null;
+  question: string;
+  previous?: QueryPlan;
+  previous_id?: string;
+  service_id: string;
+};
+
+export type QuestionPreview = { message: string; snapshot: string };
+type QuerySource = { model: string; elapsed_ms: number; total_tokens: number | null };
+export type QueryRow = {
+  metric: QueryMetric;
+  label: string;
+  unit: string;
+  cells: { value: string; samples: Record<string, string> }[];
+  change: string | null;
+  eligible: boolean;
+};
+export type QueryResult = QuestionPreview & QuerySource & {
+  plan: QueryPlan;
+  context_id: string;
+  comparisons: Partial<Record<QueryMetric, string>>;
+  groups: string[];
+  rows: QueryRow[];
+  notes: string[];
+};
+export type QueryAnswer = QuerySource & { text: string; references: QueryMetric[]; partial: boolean };
+
+const questionRequest = <T,>(action: string, body: Question) =>
+  fetch(`/api/interpret/question/${action}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  }).then((r) => read<T>(r));
+
+export const previewQuestion = (input: Question) => questionRequest<QuestionPreview>("preview", input);
+export const planQuestion = (input: Question & { snapshot: string }) => questionRequest<QueryResult>("plan", input);
+export const answerQuestion = (input: Question & { snapshot: string; plan: QueryPlan }) => questionRequest<QueryAnswer>("answer", input);
+
+export const estimateMeal = (input: { text: string } | { image: string }, serviceId: string) =>
+  fetch("/api/estimate/ai", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...input, service_id: serviceId }),
+  }).then((r) => read<Estimate>(r));
 
 export const estimate = (text: string) =>
   fetch("/api/estimate", {
@@ -209,6 +293,7 @@ export const resetAll = (confirmation: string) =>
   }).then((r) => read<ResetResult>(r));
 
 export type ModelConfig = {
+  service_id: string;
   base_url: string;
   model: string;
   api_key_set: boolean;

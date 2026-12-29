@@ -20,6 +20,7 @@ class PortionTests(TestCase):
     def test_connectors_repetitions_and_explicit_servings(self):
         for text, expected in [("午饭吃了米饭和鸡腿", 360), ("蒸米饭加鸡腿", 360), ("米饭2份", 350),
                                ("两份米饭", 350), ("米饭、米饭", 350), ("米饭1.5份", 270),
+                               ("一碗米饭", 180), ("半碗米饭", 90), ("晚餐 两碗蒸米饭", 350),
                                ("午餐 米饭150g、鸡腿100g", 300), ("晚餐：100 克米饭与鸡腿 150 g", 300)]:
             with self.subTest(text=text):
                 self.assertEqual(mock.estimate(text)["value"], expected)
@@ -228,6 +229,20 @@ class RecordIntegrityTests(TestCase):
         self.assertEqual(json.loads(self.client.get("/api/export?format=json").content)[0]["note"], "米饭，炒菜")
         self.assertEqual(self.client.get("/api/health").json(), {"status": "ok"})
         self.assertEqual(main._upload_name(r"C:\demo\export.xml"), "export.xml")
+
+    def test_apple_separate_nap_counts_for_duration_but_not_main_sleep_clock(self):
+        xml = ("<HealthData>" + "".join(
+            f'<Record type="HKCategoryTypeIdentifierSleepAnalysis" value="HKCategoryValueSleepAnalysisAsleepREM" '
+            f'startDate="{start}:00 +0800" endDate="{end}:00 +0800"/>'
+            for start, end in [("2026-11-19 22:30", "2026-11-19 23:30"), ("2026-11-19 23:30", f"{DAY} 06:30"),
+                               (f"{DAY} 13:00", f"{DAY} 13:30")]) + "</HealthData>").encode()
+        path = "/api/import/apple-health/commit?filename=export.xml"
+        self.assertEqual(self.client.post(path, content=xml).json()["inserted"], 2)
+        self.assertEqual(self.client.post(path, content=xml).json()["skipped"], 2)
+        trend = self.client.get(f"/api/trends?category=sleep&days=1&end={DAY}").json()
+        self.assertEqual(trend["total"], 8.5)
+        self.assertEqual(trend["rhythm"], {"samples": 1, "avg_bedtime": "22:30", "avg_wake": "06:30",
+                                           "bedtime_spread_minutes": 0})
 
     def test_sleep_average_rounds_seconds_and_wraps_midnight(self):
         self.create({**SLEEP, "start_at": "2026-11-19T23:59:00", "end_at": f"{DAY}T05:56:35"})

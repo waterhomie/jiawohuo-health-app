@@ -1,7 +1,7 @@
 """Bounded, read-only parser for Apple Health XML exports."""
 
-from collections import Counter, defaultdict
-from datetime import datetime
+from collections import Counter
+from datetime import datetime, timedelta
 from io import BytesIO
 import re
 import zipfile
@@ -146,8 +146,7 @@ def parse(data: bytes, filename: str) -> dict:
     rows: list[dict] = []
     errors: list[dict] = []
     ignored: Counter[str] = Counter()
-    sleep_intervals: dict[str, list[tuple[datetime, datetime]]] = defaultdict(list)
-    sleep_lines: dict[str, int] = {}
+    sleep_intervals: list[tuple[datetime, datetime, int]] = []
     try:
         iterator = ET.iterparse(BytesIO(xml), events=("start", "end"))
         root_seen = False
@@ -205,9 +204,7 @@ def parse(data: bytes, filename: str) -> dict:
                         if stage in SLEEP_ASLEEP:
                             if not start_at or not end_at or end_at <= start_at:
                                 raise ValueError("睡眠区间时间无效")
-                            night = end_at.date().isoformat()
-                            sleep_lines.setdefault(night, record_count)
-                            sleep_intervals[night].append((start_at, end_at))
+                            sleep_intervals.append((start_at, end_at, record_count))
                         elif stage not in ("HKCategoryValueSleepAnalysisInBed", "HKCategoryValueSleepAnalysisAwake"):
                             ignored[kind or "未知记录类型"] += 1
                     else:
@@ -244,23 +241,26 @@ def parse(data: bytes, filename: str) -> dict:
     except (ET.ParseError, OSError, ValueError) as exc:
         raise AppleHealthError("Apple Health XML 格式无效") from exc
 
-    for night, intervals in sleep_intervals.items():
-        intervals.sort()
-        merged: list[list[datetime]] = []
-        for start, end in intervals:
-            if merged and start <= merged[-1][1]:
-                merged[-1][1] = max(merged[-1][1], end)
-            else:
-                merged.append([start, end])
-        seconds = sum((end - start).total_seconds() for start, end in merged)
-        total_hours = seconds / 3600
-        if total_hours > 0:
-            start = min(pair[0] for pair in merged)
-            end = max(pair[1] for pair in merged)
-            if (end - start).total_seconds() > 86400:
-                errors.append({"line": sleep_lines[night], "reason": "同一醒来日的睡眠区间超过 24 小时，请核对日期。"})
-                continue
-            rows.append(_row("sleep", end, round(total_hours, 4), "小时", "Apple 健康睡眠", "sleep", start, end))
+    # 先跨午夜合并分期；短暂清醒不计入净时长，长间隔后的午睡另列。
+    sleep_intervals.sort()
+    i = 0
+    while i < len(sleep_intervals):
+        start, end, line = sleep_intervals[i]
+        duration = end - start
+        i += 1
+        while i < len(sleep_intervals):
+            next_start, next_end, _ = sleep_intervals[i]
+            if next_start - end > timedelta(minutes=90):
+                break
+            if next_end > end:
+                duration += next_end - max(next_start, end)
+                end = next_end
+            i += 1
+        if end - start > timedelta(days=1):
+            errors.append({"line": line, "reason": "连续睡眠区间超过 24 小时，请核对日期。"})
+            continue
+        rows.append(_row("sleep", end, round(duration.total_seconds() / 3600, 4), "小时",
+                         "Apple 健康睡眠", "sleep", start, end))
 
     return {"rows": rows, "errors": errors, "ignored": dict(ignored)}
 

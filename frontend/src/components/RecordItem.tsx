@@ -3,7 +3,8 @@ import { ChevronRight, Moon, Pencil, Sunrise, Trash2 } from "lucide-react";
 import { ErrorNotice } from "@/components/Feedback";
 import { Button } from "@/components/ui/button";
 import { deleteRecord, errorMessage, type HealthRecord } from "@/api";
-import { ICONS, KIND_LABEL } from "@/constants";
+import { MetricIcon } from "@/components/MetricIcon";
+import { KIND_LABEL } from "@/constants";
 import { dayLabel, formatValue } from "@/lib/metrics";
 
 export function RecordItem({ record, onEdit, onDeleted }: {
@@ -17,7 +18,7 @@ export function RecordItem({ record, onEdit, onDeleted }: {
   const { category, start_at: start, end_at: end, estimate_basis: basis } = record;
   const weight = record.kind === "weight";
   const steps = record.unit === "步";
-  const Icon = ICONS[steps ? "steps" : category];
+  const metric = steps ? "steps" : category;
   const label = record.note || (weight ? "体重" : category === "sleep" ? "睡眠" : category === "diet" ? "餐食" : KIND_LABEL[record.kind ?? ""] || "运动");
   const time = record.occurred_at.slice(11, 16);
   const source = record.source === "import" ? "导入" : "手记";
@@ -45,7 +46,7 @@ export function RecordItem({ record, onEdit, onDeleted }: {
         <div><span>查看或编辑记录</span><ChevronRight /></div>
       </div> : <div className="journal-row">
         {category === "diet" ? <time dateTime={record.occurred_at}>{weight && <>{record.occurred_at.slice(5, 10)}<br /></>}{time}</time> :
-          <span className="metric-icon" data-category={steps ? "steps" : category}><Icon /></span>}
+          <span className="metric-icon" data-category={metric}><MetricIcon metric={metric} /></span>}
         <span className="row-label"><strong>{label}</strong><small>
           {category !== "diet" && `${start && end ? `${start.slice(11, 16)} – ${end.slice(11, 16)}` : time} · `}
           {source}{record.estimated && " · 估算"}{basis && " · 查看依据"}
@@ -61,6 +62,8 @@ export function RecordItem({ record, onEdit, onDeleted }: {
       {category === "sleep" && start && end && record.value != null && <p>{formatValue(record.value, "sleep")}</p>}
       {basis && <div className="space-y-1">
         <strong>估算依据</strong>
+        {basis.input_type && <p>{basis.input_type === "photo" ? "照片" : "文字"}识别 · {basis.model} · {basis.title}</p>}
+        {basis.low_kcal != null && basis.high_kcal != null && <p>估算范围 {basis.low_kcal}–{basis.high_kcal} kcal</p>}
         {basis.message && <p>{basis.message}</p>}
         {basis.method && <p>{basis.method}</p>}
         {basis.items?.map((item, index) => <p key={index}>

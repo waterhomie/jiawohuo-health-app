@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight, List } from "lucide-react";
 import { type Category, type Goals, type HealthRecord, type ModelConfig, type Trend, type TrendDay, errorMessage, listRecords, trends, weightRecords } from "@/api";
-import { ICONS } from "@/constants";
+import { MetricIcon } from "@/components/MetricIcon";
 import { dayLabel, dayStats, formatValue, metrics, names, shortDate, units, weekday, type Metric } from "@/lib/metrics";
 import { overviewDateWindow, type OverviewPeriod } from "@/lib/overviewPeriod";
 import { weightTrendDays } from "@/lib/weightTrend";
@@ -39,7 +39,6 @@ export function TrendSheet({ initial, date, goals, revision, model, onModelChang
   const state = result?.key === key ? result : null;
   const data = state?.data;
   const category = metric === "steps" ? "exercise" : metric === "weight" ? "diet" : metric;
-  const Icon = ICONS[metric];
   const range = overviewDateWindow(date, period);
   const stats = data && dayStats(data.days);
   const latest = data?.days.filter((d) => d.count > 0).at(-1);
@@ -83,7 +82,7 @@ export function TrendSheet({ initial, date, goals, revision, model, onModelChang
       </div>
       <section className="journal-panel trend-main" data-category={metric}>
         <div className="trend-switch">
-          <strong><Icon />{daily ? names[metric] : title}</strong>
+          <strong><MetricIcon metric={metric} />{daily ? names[metric] : title}</strong>
           <div className="journal-segment" role="group" aria-label="趋势时间范围">
             {(["week", "month", "recent"] as const).map((p) => <button key={p} aria-pressed={p === period} onClick={() => setPeriod(p)}>{periods[p]}</button>)}
           </div>
@@ -126,7 +125,7 @@ export function TrendSheet({ initial, date, goals, revision, model, onModelChang
             <AdvicePanel key={`${key}/${revision}`} category={category} date={date} period={period} compact model={model} onModelChange={onModelChange} />
           </div>
           <div className="trend-notes">
-            {metric === "sleep" && <p>按醒来日统计。{goal != null && "虚线是你的睡眠目标，空心点低于目标。"}</p>}
+            {metric === "sleep" && <p>按醒来日累计时长，另一次短睡不计入平均作息。{goal != null && "虚线是你的睡眠目标，空心点低于目标。"}</p>}
             {data.rhythm && data.rhythm.samples > 0 && <p>平均 {data.rhythm.avg_bedtime} 入睡 · {data.rhythm.avg_wake} 醒来</p>}
             {metric === "exercise" && <p>只统计时长，步数单独展示。</p>}
             {metric === "diet" && <p>只统计有热量数值的记录，可能包含估算。</p>}

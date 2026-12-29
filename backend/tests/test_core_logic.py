@@ -138,6 +138,18 @@ class AppleHealthParserTests(unittest.TestCase):
         self.assertEqual(sleep["start_at"], "2026-11-19T23:00:00")
         self.assertEqual(parsed["ignored"]["HKQuantityTypeIdentifierHeartRate"], 1)
 
+    def test_sleep_stages_cross_midnight_without_joining_nap_or_next_night(self):
+        intervals = [("26 23:30", "27 06:30"), ("25 22:30", "25 23:30"), ("25 23:30", "26 06:30"),
+                     ("26 13:00", "26 13:30"), ("26 22:30", "26 23:30"), ("26 00:15", "26 01:00")]
+        xml = "<HealthData>" + "".join(
+            f'<Record type="HKCategoryTypeIdentifierSleepAnalysis" value="HKCategoryValueSleepAnalysisAsleepCore" '
+            f'startDate="2026-12-{start}:00 +0800" endDate="2026-12-{end}:00 +0800"/>'
+            for start, end in intervals) + "</HealthData>"
+        parsed = apple_health.parse(xml.encode(), "export.xml")
+        self.assertEqual(parsed["errors"], [])
+        self.assertEqual([(r["occurred_at"], r["value"]) for r in parsed["rows"]], [
+            ("2026-12-26T06:30:00", 8), ("2026-12-26T13:30:00", .5), ("2026-12-27T06:30:00", 8)])
+
     def test_bounded_apple_internal_doctype_is_accepted_for_xml_and_zip(self):
         dtd_xml = (b"<!DOCTYPE HealthData [\n<!ELEMENT HealthData ANY>\n"
                    b"<!ELEMENT Record EMPTY>\n<!ATTLIST Record type CDATA #IMPLIED>\n]>\n"
@@ -274,25 +286,36 @@ class AdviceTests(unittest.TestCase):
         facts = advisor._facts(request, rows, Goals())
         self.assertIn("≤ 组 5 天均值 6 小时，> 组 5 天均值 8 小时", "\n".join(facts.statistics))
         self.assertIn("多睡约 120 分钟", "\n".join(facts.cross))
-        reply = {"priority": "exercise", "points": {
-            "exercise": {"why": "有步数但看不出强度。", "action": "晚餐后在楼下轻松散步一圈。"},
-            "sleep": {"why": "时长有起伏，原因还不明确。", "action": "今晚睡前把手机放远，安静读书。"}},
-            "review": "一周里有几天能轻松走完这一圈？", "cross": 1, "observation": "伪造对照"}
+        self.assertEqual(len(facts.findings), 1)
+        self.assertIn("120 分钟", facts.findings[0].title)
+        self.assertIn("次日睡眠记录 8 小时", facts.findings[0].samples["2026-11-10"])
+        sleep = advisor._facts(request.model_copy(update={"priority": "sleep"}), rows, Goals())
+        self.assertIn("前一天 6000 步", sleep.findings[0].samples["2026-11-11"])
+        reply = {"finding": 1, "why": "只看当天的步数，会漏掉随后那晚的睡眠差别。", "question": ""}
         with patch.object(llm, "configured", return_value=True), patch.object(llm, "chat") as chat:
             for number in (1, 0, 2, True, "1", [], None):
-                chat.return_value = (json.dumps({**reply, "cross": number}), {})
-                result = advisor.build(request, rows, Goals())
-                self.assertEqual(result["mock"], type(number) is not int or number != 1)
-                self.assertEqual(result["observation"], facts.cross[0])
-                self.assertEqual(set(result["others"]), {"sleep"})
-            chat.return_value = (json.dumps(reply), {})
-            self.assertTrue(advisor.build(request, rows[:-1], Goals())["mock"])
+                with self.subTest(number=number):
+                    chat.return_value = (json.dumps({**reply, "finding": number}), {})
+                    result = advisor.build(request, rows, Goals())
+                    self.assertEqual(result["mock"], type(number) is not int or number != 1)
+                    self.assertEqual(result["observation"], facts.cross[0])
+                    self.assertEqual(result["findings"], facts.findings)
+                    self.assertEqual(set(result["others"]), {"sleep"})
+            self.assertEqual(chat.call_count, 7)
+            chat.reset_mock()
+            sleep_only = request.model_copy(update={"priority": "sleep"})
+            partial = advisor.build(sleep_only, rows[:-1], Goals())
+            self.assertTrue(partial["mock"])
+            self.assertFalse(partial["findings"])
+            chat.assert_not_called()
         facts = advisor._facts(request, rows[:-1], Goals())
         self.assertIn("仅 9 对，暂不分组", "\n".join(facts.statistics))
+        self.assertIn("近 7 天的日均步数", facts.findings[0].title)
         self.assertNotIn("计时运动与", "\n".join(facts.statistics))
         self.assertFalse(facts.cross)
         rows[0].value = 1000
         self.assertFalse(advisor._facts(request, rows, Goals()).cross)
+        self.assertFalse(advisor._facts(request, rows, Goals()).findings)
 
     def test_goal_gap_separates_bedtime_and_wake_time_across_midnight(self):
         rows = []
@@ -333,6 +356,17 @@ class AdviceTests(unittest.TestCase):
         self.assertIn("杂粮饭、青菜", result["alternative"])
         self.assertIn("未标餐次：鸡蛋", result["basis"][0])
 
+    def test_dinner_counts_distinct_days_across_side_dishes_and_excludes_breakfast(self):
+        meals = ["番茄牛肉面、青菜"] * 3 + ["番茄牛肉面、鸡蛋"] * 3 + ["水饺"] * 4
+        rows = [record(category="diet", unit="kcal", occurred_at=f"2026-11-{day:02}T18:00:00", note="晚饭 " + food)
+                for day, food in enumerate(meals, 1)]
+        rows += [record(category="diet", unit="kcal", occurred_at=f"2026-11-{day:02}T08:00:00", note="早饭 豆浆")
+                 for day in range(1, 9)]
+        req = InterpretIn(category="diet", date="2026-11-10", days=10)
+        result = advisor.build(req, [*rows, rows[0]], Goals(), local_only=True)
+        self.assertEqual(result["evidence"], ["10 天的晚餐记录中，有 6 天提到番茄牛肉面。"])
+        self.assertIn("豆浆 8 天", "".join(result["statistics"]))
+
     def test_uncertain_food_is_not_inferred_from_time_calories_or_negative_notes(self):
         request = InterpretIn(category="diet", date="2026-11-21")
         for note in ["", "早餐和晚餐 鸡蛋", "牛奶过敏", "没吃牛肉", "今天没有吃鸡蛋", "计划买鸡肉"]:
@@ -353,8 +387,9 @@ class AdviceTests(unittest.TestCase):
         bad = [{"points": {"diet": {**point, "action": action}}} for action in [
             "持续记录", "下次吃番茄牛肉面，备注是否加了青菜再分组。", "你吃番茄牛肉面比较多。",
             "番茄牛肉面的搭配较单一。", "下次鸡肉饭加一份青菜。", "吃番茄牛肉面时，加餐控制在 200 kcal。",
-            "跳过晚餐，明天改吃番茄牛肉面。", None, [], 7]]
-        bad.extend([{"priority": []}, {"points": {"diet": []}}, {"alternative": point["action"]},
+            "跳过晚餐，明天改吃番茄牛肉面。", "下次吃番茄牛肉面时，试试更好的搭配吧。", None, [], 7]]
+        bad.extend([{"points": {"diet": {**point, "why": "你每天晚餐都吃番茄牛肉面。"}}},
+                    {"priority": []}, {"points": {"diet": []}}, {"alternative": point["action"]},
                     {"review": "继续保持"}, {"review": "一周后按热量手动分组"},
                     {"points": {"diet": {**point, "why": "你连续 43 天只吃面。"}}},
                     {"points": {"diet": {**point, "why": point["action"]}}}])
@@ -424,7 +459,9 @@ class AdviceTests(unittest.TestCase):
                 result = advisor.build(request, rows, goals, local_only=local_only)
                 self.assertEqual(result["priority"], "exercise")
                 self.assertFalse(result["others"])
-                self.assertIn("慢走", result["suggestion"])
+                self.assertFalse(result["suggestion"])
+                self.assertFalse(result["findings"])
+                self.assertIn("6200 步", "".join(result["evidence"]))
                 self.assertNotIn("60 分钟", "".join(result["statistics"]))
                 self.assertIn("暂无睡眠", result["fallback_reason"])
             chat.assert_not_called()
@@ -455,39 +492,30 @@ class AdviceTests(unittest.TestCase):
         request.priority = "sleep"
         self.assertIn("次日醒来", advisor.build(request, rows, goals, local_only=True)["observation"])
 
-    def test_overview_requires_all_available_actions_and_respects_chosen_priority(self):
-        request = InterpretIn(category="overview", date="2026-11-21", priority="sleep")
+    def test_overview_does_not_send_or_invent_actions_for_a_single_day(self):
         rows = [record(category="diet", unit="kcal", note="午饭 米饭"), record(value=40, note="户外骑行 private-note"),
                 record(category="sleep", unit="小时", value=6)]
-        points = {"diet": {"why": "看不出米饭的完整配菜。", "action": "下次吃米饭时，配菜少就加份青菜。"},
-                  "exercise": {"why": "有短时骑行的经历。", "action": "下次午休后可以散步一圈。"},
-                  "sleep": {"why": "只有单晚时长，看不出原因。", "action": "今晚睡前调暗灯光，留点时间放松。"}}
-        reply = {"priority": "sleep", "points": points, "review": "这周有几晚能从容地做睡前准备？"}
-        with patch.object(llm, "configured", return_value=True), patch.object(llm, "chat") as chat:
-            for update in [{}, {"priority": "exercise"}, {"points": {"sleep": points["sleep"]}},
-                           {"points": {**points, "exercise": {"why": "只出现过一次。", "action": "步行较多。"}}},
-                           {"points": {**points, "sleep": {"why": "睡前比较安静。", "action": "睡前阅读较少。"}}}]:
-                with self.subTest(update=update):
-                    chat.return_value = (json.dumps({**reply, **update}), {})
-                    result = advisor.build(request, rows, Goals())
-                    self.assertEqual(result["mock"], bool(update))
-                    self.assertEqual(result["priority"], "sleep")
-                    self.assertEqual(set(result["others"]), {"diet", "exercise"})
-                    self.assertIn("青菜", result["others"]["diet"].suggestion)
-                    self.assertIsNone(result["observation"])
-                    self.assertIsNone(result["alternative"])
-                    self.assertIn("本次优先改善：睡眠", chat.call_args.args[1])
-                    self.assertIn("骑行 1 天", chat.call_args.args[1])
-                    self.assertNotIn("private-note", chat.call_args.args[1])
-            self.assertEqual(chat.call_count, 5)
+        with patch.object(llm, "configured", side_effect=AssertionError("unexpected credential read")), patch.object(llm, "chat") as chat:
+            for topic in (None, "exercise", "sleep", "diet"):
+                request = InterpretIn(category="overview", date="2026-11-21", priority=topic)
+                result = advisor.build(request, rows, Goals())
+                self.assertTrue(result["mock"])
+                if topic:
+                    self.assertEqual(result["priority"], topic)
+                self.assertEqual(set(result["others"]) | {result["priority"]}, {"diet", "exercise", "sleep"})
+                self.assertEqual(result["findings"], [])
+                self.assertFalse(result["suggestion"])
+                self.assertTrue(all(not point.suggestion and point.evidence for point in result["others"].values()))
+                self.assertIsNone(result["observation"])
+                self.assertIsNone(result["alternative"])
+                self.assertIn("骑行 1 天", "".join(result["statistics"]))
+                self.assertNotIn("private-note", str(result))
+                self.assertIn("未发送", result["fallback_reason"])
+            chat.assert_not_called()
 
     def test_overview_scopes_daily_evidence_and_reports_call_metadata(self):
         config = {"LLM_API_KEY": "fake-only", "LLM_BASE_URL": "https://model.example", "LLM_MODEL": "demo-model"}
-        reply = {"priority": "diet", "points": {
-            "diet": {"why": "热量不能说明一餐的组成。", "action": "下一餐若只有主食，可以加份青菜。"},
-            "exercise": {"why": "仅有一次跑步，暂时看不出规律。", "action": "下次午休时在楼下散步一圈。"},
-            "sleep": {"why": "单晚时长不足以判断规律。", "action": "今晚睡前关掉亮屏，安静阅读。"}},
-            "review": "这周有几餐搭配了青菜？"}
+        reply = {"finding": 1, "why": "只看常见的菜名，容易忽略晚餐里已经有的其他搭配。", "question": "哪种搭配更合口味？"}
         response = httpx.Response(200, request=httpx.Request("POST", config["LLM_BASE_URL"]), json={
             "choices": [{"message": {"content": json.dumps(reply)}}],
             "usage": {"total_tokens": 375},
@@ -504,36 +532,52 @@ class AdviceTests(unittest.TestCase):
                 created = client.post("/api/records", json={"category": category, "occurred_at": f"2026-{day}T08:00:00",
                     "kind": kind, "unit": unit, "value": value, "note": "private-note"})
                 created.raise_for_status()
+            for day, dish in enumerate(["米饭", "米饭", "米饭", "鸡蛋", "鸡蛋"], 1):
+                client.post("/api/records", json={"category": "diet", "occurred_at": f"2026-10-{day:02}T18:00:00",
+                            "unit": "kcal", "note": f"晚餐 {dish} private-note"}).raise_for_status()
             request = {"category": "overview", "date": "2026-12-26", "days": 91}
             with patch.object(llm, "configured", side_effect=AssertionError("preview must stay local")):
                 preview = client.post("/api/interpret/preview", json=request).json()
             self.assertTrue(preview["mock"])
             post.assert_not_called()
-            result = client.post("/api/interpret", json=request).json()
+            service_id = client.get("/api/model/config").json()["service_id"]
+            result = client.post("/api/interpret", json={**request, "snapshot": preview["snapshot"], "service_id": service_id}).json()
             self.assertEqual("\n".join(preview["statistics"]), post.call_args.kwargs["json"]["messages"][1]["content"])
             self.assertFalse(result["mock"])
-            self.assertEqual(len(result["basis"]), 3)
+            self.assertEqual(len(result["basis"]), 8)
             self.assertEqual(result["priority"], "diet")
+            self.assertEqual(result["text"], reply["why"])
+            self.assertEqual(result["suggestion"], reply["question"])
+            self.assertEqual(result["findings"], preview["findings"])
+            self.assertEqual(len(result["findings"][0]["samples"]), 5)
+            self.assertIn("鸡蛋", result["findings"][0]["samples"]["2026-10-05"])
             self.assertEqual(set(result["others"]), {"exercise", "sleep"})
-            self.assertIn("阅读", result["others"]["sleep"]["suggestion"])
+            self.assertFalse(result["others"]["sleep"]["suggestion"])
             self.assertIsNone(result["observation"])
             self.assertEqual(result["total_tokens"], 375)
             self.assertGreaterEqual(result["elapsed_ms"], 0)
             self.assertEqual(result["model"], "demo-model")
             post.assert_called_once()
             prompt = post.call_args.kwargs["json"]["messages"][1]["content"]
-            for term in ("420 kcal", "6500 步", "30 分钟", "7.3 小时", "1/91 天有饮食记录"):
+            for term in ("420 kcal", "6500 步", "30 分钟", "7.3 小时", "6/91 天有饮食记录", "发现 1（饮食）"):
                 self.assertIn(term, prompt)
-            for term in ("333 kcal", "kg", "private-note", "9 小时", "fake-only"):
+            for term in ("333 kcal", "kg", "private-note", "9 小时", "fake-only", "2026-10-05", "samples", "晚餐 · 鸡蛋"):
                 self.assertNotIn(term, prompt)
-            single = client.post("/api/interpret", json={**request, "category": "sleep"}).json()
+            def confirmed(change):
+                payload = {**request, **change}
+                preview = client.post("/api/interpret/preview", json=payload).json()
+                payload.update(snapshot=preview["snapshot"], service_id=service_id)
+                return client.post("/api/interpret", json=payload).json()
+
+            single = confirmed({"category": "sleep"})
             self.assertEqual(len(single["basis"]), 1)
             self.assertNotIn("6500", post.call_args.kwargs["json"]["messages"][1]["content"])
             post.reset_mock()
+            signed = {**request, "snapshot": preview["snapshot"], "service_id": service_id}
             for days in (0, 93):
-                self.assertEqual(client.post("/api/interpret", json={**request, "days": days}).status_code, 422)
-            self.assertEqual(client.post("/api/interpret", json={**request, "date": "2026-02-30"}).status_code, 422)
-            empty = client.post("/api/interpret", json={**request, "category": "diet", "days": 7}).json()
+                self.assertEqual(client.post("/api/interpret", json={**signed, "days": days}).status_code, 422)
+            self.assertEqual(client.post("/api/interpret", json={**signed, "date": "2026-02-30"}).status_code, 422)
+            empty = confirmed({"category": "diet", "days": 7})
             self.assertTrue(empty["mock"])
             self.assertEqual(empty["basis"], [])
             post.assert_not_called()

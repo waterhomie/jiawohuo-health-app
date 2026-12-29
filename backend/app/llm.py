@@ -1,5 +1,7 @@
 """OpenAI-compatible model calls with local, redacted configuration."""
 
+import hmac
+import json
 import os
 from pathlib import Path
 from time import perf_counter
@@ -41,6 +43,18 @@ def _load_env() -> dict[str, str]:
     return values
 
 
+_SERVICE_SALT = os.urandom(32)
+
+
+def _service_id(env: dict[str, str]) -> str:
+    config = [env.get(k, "") for k in ("LLM_BASE_URL", "LLM_MODEL", "LLM_API_KEY")]
+    return hmac.digest(_SERVICE_SALT, json.dumps(config).encode(), "sha256").hex()
+
+
+class ModelChanged(Exception):
+    pass
+
+
 def public_config() -> dict:
     env = _load_env()
     base_url = env.get("LLM_BASE_URL", "")
@@ -50,6 +64,7 @@ def public_config() -> dict:
     return {
         "base_url": base_url,
         "model": env.get("LLM_MODEL", ""),
+        "service_id": _service_id(env),
         "api_key_set": bool(env.get("LLM_API_KEY")),
         "environment_overrides": [key for key in ("LLM_BASE_URL", "LLM_MODEL", "LLM_API_KEY") if key in os.environ],
     }
@@ -160,8 +175,10 @@ def _completion(env: dict[str, str], payload: dict, timeout: float) -> tuple[dic
         message = body["choices"][0]["message"]
     except (ValueError, KeyError, IndexError, TypeError):
         message = None
-    if not isinstance(message, dict) or not ("content" in message or "reasoning_content" in message):
+    if not isinstance(message, dict) or not any(k in message for k in ("content", "reasoning_content", "tool_calls")):
         raise ModelServiceError("服务响应格式无法识别，请确认接口兼容 Chat Completions。")
+    if "tools" in payload and (body["choices"][0].get("finish_reason") in ("length", "content_filter") or message.get("refusal")):
+        raise ModelServiceError("模型未完成回复，请缩短问题或更换模型。")
     usage = body.get("usage")
     tokens = usage.get("total_tokens") if isinstance(usage, dict) else None
     return message, {
@@ -186,14 +203,49 @@ def check_connection(timeout: float = 5.0) -> tuple[str, str]:
     return "connected", "模型服务连接成功。"
 
 
-def chat(system: str, user: str, timeout: float = 40.0) -> tuple[str, dict]:
-    message, metadata = _completion(_load_env(), {
-        "messages": [
-            {"role": "system", "content": system},
-            {"role": "user", "content": user},
-        ],
+def _request(system: str, user: str | list[dict], timeout: float, service_id: str | None,
+             tools: list[dict] | None = None) -> tuple[dict, dict]:
+    env = _load_env()
+    if service_id is not None and service_id != _service_id(env):
+        raise ModelChanged
+    if not all(env.get(k) for k in ("LLM_API_KEY", "LLM_BASE_URL", "LLM_MODEL")):
+        raise ModelServiceError("请先到概览的设置中配置模型服务。")
+    payload = {
+        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
         "temperature": 0.3,
-    }, timeout)
+    }
+    if tools:
+        payload["tools"] = tools
+    return _completion(env, payload, timeout)
+
+
+def select_tool(system: str, user: str, tools: list[dict], *, service_id: str) -> tuple[str, dict, dict]:
+    try:
+        message, metadata = _request(system, user, 40.0, service_id, tools)
+    except ModelServiceError as exc:
+        if "请求参数不被接受" in str(exc):
+            raise ModelServiceError("服务不接受工具请求，请确认模型支持 Chat Completions 工具调用。") from None
+        raise
+    calls = message.get("tool_calls")
+    if not isinstance(calls, list) or len(calls) != 1 or not isinstance(calls[0], dict):
+        raise ModelServiceError("未收到单个工具调用。请明确日期和指标，或换用支持工具调用的模型。")
+    call = calls[0]
+    fn = call.get("function")
+    if (call.get("type") != "function" or not isinstance(fn, dict)
+            or fn.get("name") not in [tool["function"]["name"] for tool in tools]
+            or not isinstance(fn.get("arguments"), str) or len(fn["arguments"]) > 2000):
+        raise ModelServiceError("模型请求了不可用的工具或参数，未执行。")
+    try:
+        arguments = json.loads(fn["arguments"])
+        if not isinstance(arguments, dict):
+            raise ValueError
+    except (ValueError, RecursionError):
+        raise ModelServiceError("无法读取查询条件，未执行。") from None
+    return fn["name"], arguments, metadata
+
+
+def chat(system: str, user: str | list[dict], timeout: float = 40.0, *, service_id: str | None = None) -> tuple[str, dict]:
+    message, metadata = _request(system, user, timeout, service_id)
     content = message.get("content")
     if not isinstance(content, str) or not content.strip():
         raise ModelServiceError("模型未返回解读正文，请稍后重试。")
