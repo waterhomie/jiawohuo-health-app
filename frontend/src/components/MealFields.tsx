@@ -127,12 +127,13 @@ export function MealFields({ meal, onChange, original, saving }: {
           </div>
           <div className="meal-parts">
             {basis?.items?.map((item, i) => <label className="meal-part" key={item.name}>
-              <span>{item.name}</span><span><Input inputMode="numeric" aria-label={`${item.name}克数`} value={weights[i]}
+              <span>{item.name}<small className="block text-muted-foreground">{item.reference ? `近似 · 参考${item.reference}` : item.low_density ? "AI 估算" : "食物成分表"}</small></span><span><Input inputMode="numeric" aria-label={`${item.name}克数`} value={weights[i]}
                 onChange={e => setWeights(weights.map((g, j) => j === i ? e.target.value : g))} />g</span>
               <span>{range?.items ? `${Math.round(range.items[i].energy_kcal)} kcal` : "—"}</span>
+              {item.low_density && <small className="col-span-3 text-muted-foreground">每 100 g 约 {item.low_density}–{item.high_density} kcal · 非成分表数据</small>}
             </label>)}
           </div>
-          <p className="sheet-hint">{basis?.model} · {photo ? "照片" : "文字"}识别{basis?.elapsed_ms != null && ` · ${(basis.elapsed_ms / 1000).toFixed(2)} 秒`}<br />本机按食物成分表换算。可调整可食克数，面条按下锅前重量。用油和分量会影响估值。</p>
+          <p className="sheet-hint">{basis?.model} · {photo ? "照片" : "文字"}识别{basis?.elapsed_ms != null && ` · ${(basis.elapsed_ms / 1000).toFixed(2)} 秒`}<br />可调整可食克数，面条按下锅前重量。配方和用油会影响估值。</p>
           <Label htmlFor={`${prefix}-meal-title`}>保存的菜名</Label>
           <Input id={`${prefix}-meal-title`} value={title} onChange={e => setTitle(e.target.value)} />
           <Button type="button" disabled={!adjusted || !title.trim()} onClick={() => adjusted && finish(adjusted)}>采用估值，返回记录</Button>

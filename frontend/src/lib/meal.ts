@@ -42,11 +42,11 @@ export function portionEstimate(original: Estimate, weights: string[]): Estimate
     const low_g = Math.max(1, Math.round((item.low_g ?? item.portion_g) * factor));
     const high_g = Math.round((item.high_g ?? item.portion_g) * factor);
     total += g * item.kcal_per_100g;
-    low += low_g * item.kcal_per_100g;
-    high += high_g * item.kcal_per_100g;
+    low += low_g * (item.low_density ?? item.kcal_per_100g);
+    high += high_g * (item.high_density ?? item.kcal_per_100g);
     return { ...item, low_g, high_g, edible_g: g, portion_g: g, energy_kcal: g * item.kcal_per_100g / 100 };
   });
-  if (items.some(item => item.high_g > (["食用油", "白砂糖"].includes(item.name) ? 150 : 2000)) ||
+  if (items.some(item => item.high_g > (["食用油", "白砂糖"].includes(item.reference ?? item.name) ? 150 : 2000)) ||
       high > 600000 || items.reduce((sum, item) => sum + item.portion_g, 0) > 3000) return null;
   const changed = items.some((item, i) => item.portion_g !== basis.items![i].portion_g);
   return { ...original, value: Math.max(1, Math.round(total / 100)), estimate_basis: {

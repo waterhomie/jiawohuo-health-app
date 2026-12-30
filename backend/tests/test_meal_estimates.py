@@ -53,6 +53,21 @@ class MealEstimateTests(unittest.TestCase):
         self.assertEqual((basis["model"], basis["input_type"], basis["total_tokens"]), ("test", "text", 230))
         self.assertEqual([i["kcal_per_100g"] for i in basis["items"]], [118, 143])
 
+    def test_mixed_sources_and_adjustable_energy_range(self):
+        cake = {**RICE, "name": "牛肉饼", "kcal_range": [180, 240, 300]}
+        porridge = {**RICE, "name": "黑米粥", "reference": "粳米粥"}
+        self.reply({"title": "鸡蛋、牛肉饼、黑米粥", "complete": True, "items": [EGG, cake, porridge]})
+        result = self.estimate(text="鸡蛋，牛肉饼，黑米粥").json()
+        basis = result["estimate_basis"]
+        self.assertEqual((result["value"], basis["low_kcal"], basis["high_kcal"]), (502, 284, 780))
+        self.assertNotIn("source_url", basis["items"][1])
+        self.assertEqual(basis["items"][2]["reference"], "粳米粥")
+        self.client.post("/api/records", json={**RECORD, "value": 502, "estimated": True, "estimate_basis": basis}).raise_for_status()
+        self.post.assert_called_once()
+        for bad in ({"kcal_range": [300, 240, 180]}, {"kcal_range": [1, 2, 901]}, {"reference": "鸡蛋"}):
+            self.reply({**MEAL, "items": [{**cake, **bad}]})
+            self.assertEqual(self.estimate(text="牛肉饼").status_code, 400)
+
     def test_photo_request_returns_and_roundtrips_only_the_basis(self):
         self.reply(MEAL)
         res = self.estimate(image=JPEG)

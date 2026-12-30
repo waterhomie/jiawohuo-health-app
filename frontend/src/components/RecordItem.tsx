@@ -68,7 +68,7 @@ export function RecordItem({ record, onEdit, onDeleted }: {
         {basis.method && <p>{basis.method}</p>}
         {basis.items?.map((item, index) => <p key={index}>
           {item.name}：{item.portion_g} g × {Math.round(item.edible_fraction * 100)}% 可食部 × {item.kcal_per_100g} kcal/100 g ≈ {Math.round(item.energy_kcal)} kcal。{item.assumption}{" "}
-          <a className="underline" href={item.source_url} target="_blank" rel="noreferrer">数据来源</a>
+          {item.source_url && <a className="underline" href={item.source_url} target="_blank" rel="noreferrer">数据来源</a>}
         </p>)}
         {basis.source_name && <p>来源：{basis.source_name} {basis.source_url && <a className="underline" href={basis.source_url} target="_blank" rel="noreferrer">平台说明</a>}</p>}
       </div>}

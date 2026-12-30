@@ -63,7 +63,10 @@ class EstimateItem(BaseModel):
     kcal_per_100g: float = Field(ge=0)
     energy_kcal: float = Field(ge=0)
     assumption: str
-    source_url: HttpUrl
+    source_url: HttpUrl | None = None
+    reference: str | None = None
+    low_density: int | None = Field(default=None, gt=0, le=900)
+    high_density: int | None = Field(default=None, gt=0, le=900)
 
 
 class EstimateDetails(BaseModel):

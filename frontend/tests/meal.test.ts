@@ -77,3 +77,11 @@ test("明确重算可替换同值依据，改为手填或清空时撤销依据",
   assert.deepEqual(mealChange({ ...quick, manual: "220" }, 180), { note: quick.note, value: 220, estimated: false, estimate_basis: null });
   assert.deepEqual(mealChange(quick, 180), { note: quick.note, value: null, estimated: false, estimate_basis: null });
 });
+
+test("AI 估算同时按分量和能量密度区间重算", () => {
+  const item = { ...rice, name: "牛肉饼", source_url: undefined, low_density: 180, kcal_per_100g: 240, high_density: 300 };
+  const adjusted = portionEstimate({ ...sample, estimate_basis: { ...sample.estimate_basis, items: [item] } }, ["75"]);
+  assert.equal(adjusted?.value, 180);
+  assert.equal(adjusted?.estimate_basis?.low_kcal, 90);
+  assert.equal(adjusted?.estimate_basis?.high_kcal, 300);
+});

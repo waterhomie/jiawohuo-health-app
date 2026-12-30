@@ -23,7 +23,10 @@ export type EstimateBasis = {
     kcal_per_100g: number;
     energy_kcal: number;
     assumption: string;
-    source_url: string;
+    source_url?: string;
+    reference?: string;
+    low_density?: number;
+    high_density?: number;
   }[];
 };
 
