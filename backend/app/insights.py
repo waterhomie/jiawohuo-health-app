@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from statistics import mean, median
 
-from app.schemas import Finding, Record
+from app.schemas import Finding, Record, SleepDetail
 
 
 def clock(minutes: float) -> str:
@@ -73,7 +73,11 @@ def short_sleep(end: date, hours: dict[str, float], clocks: dict[str, tuple[int,
         facts.append(f"能配到醒来当天步数的短睡日有 {len(a)} 天，其余有 {len(b)} 天。至少一组不足 5 天，暂不比较。")
     samples = {d: f"{clock(clocks[d][0])} – {clock(clocks[d][1])} · {duration(hours[d])}" +
                (f" · {steps[d]:,.0f} 步" if d in steps else "") for d in short}
-    return Finding(topic="sleep", title=title, evidence=facts, reading=reading, samples=samples, deltas=deltas)
+    # Local drill-down only. The model receives the aggregate evidence, not these dates.
+    nights = [SleepDetail(day=d, bed=clock(clocks[d][0]), wake=clock(clocks[d][1]),
+                          minutes=round(hours[d] * 60), recent=d in recent) for d in short]
+    return Finding(topic="sleep", title=title, evidence=facts, reading=reading, samples=samples,
+                   deltas=deltas, short_nights=nights)
 
 
 def weekend_activity(steps: dict[str, float], minutes: dict[str, float]) -> Finding | None:

@@ -17,6 +17,7 @@ from pydantic import ValidationError
 from app import advisor, apple_health, db, importer, llm, meals, mock, query_agent, stats
 from app.schemas import (
     AnswerIn,
+    DiaryReply,
     Category,
     EstimateIn,
     EstimateOut,
@@ -326,7 +327,7 @@ def preview_question(payload: QuestionIn):
     return _question(payload)
 
 
-@app.post("/api/interpret/question/plan", response_model=QueryResult)
+@app.post("/api/interpret/question/plan", response_model=QueryResult | DiaryReply)
 def plan_question(payload: PlanIn):
     return _question(payload)
 
@@ -350,6 +351,9 @@ def _question(payload: QuestionIn):
         return query_agent.run(payload, [_record_model(row) for row in rows], Date.fromisoformat(first), last)
     except (llm.ModelChanged, query_agent.Changed):
         raise HTTPException(status_code=409, detail="记录、条件或模型配置已变化，未发送。请重新核对。") from None
+    except query_agent.UnverifiedAnswer as exc:
+        # A stable, non-sensitive reason code; never return the rejected model text.
+        raise HTTPException(status_code=400, detail=str(exc), headers={"X-Answer-Rejected": exc.stage}) from None
     except llm.ModelServiceError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
     except ValueError as exc:

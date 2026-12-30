@@ -225,6 +225,9 @@ class QuestionIn(BaseModel, extra="forbid", strict=True):
     topic: Category | None = None
     question: str = Field(min_length=1, max_length=300)
     previous: QueryPlan | None = None
+    short_sleep_context: bool = False
+    conversation: Literal["clarification", "advice", "discussion"] | None = None
+    previous_focus: Literal["sleep_timing", "duration", "activity", "diet"] | None = None
     previous_id: Fingerprint | None = None
     service_id: Fingerprint
 
@@ -265,7 +268,19 @@ class QueryRow(BaseModel):
     eligible: bool
 
 
+class DiaryReply(BaseModel):
+    conversation: Literal["clarification", "advice", "discussion"] = "discussion"
+    reply: str
+    source: Literal["model", "local"]
+    requested: bool
+    model: str = ""
+    elapsed_ms: int = 0
+    total_tokens: int | None = None
+
+
 class QueryResult(QuestionPreview):
+    focus: str | None = None
+    timing: str | None = None
     plan: QueryPlan
     context_id: Fingerprint
     comparisons: dict[QueryMetric, str]
@@ -280,7 +295,7 @@ class QueryResult(QuestionPreview):
 class QueryAnswer(BaseModel):
     text: str
     partial: bool = False
-    references: list[QueryMetric] = Field(min_length=1, max_length=3)
+    references: list[QueryMetric] = Field(min_length=1, max_length=9)
     model: str
     elapsed_ms: int
     total_tokens: int | None
@@ -292,7 +307,16 @@ class AdvicePoint(BaseModel):
     evidence: list[str] = Field(default_factory=list)
 
 
+class SleepDetail(BaseModel):
+    day: Day
+    bed: str
+    wake: str
+    minutes: int
+    recent: bool
+
+
 class Finding(BaseModel):
+    short_nights: list[SleepDetail] = Field(default_factory=list)
     topic: Category
     title: str
     evidence: list[str]

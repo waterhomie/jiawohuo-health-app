@@ -180,12 +180,12 @@ class Questions(TestCase):
                 self.assertEqual(answer["references"], ["sleep", "wake"])
         self.assertEqual(self.http.call_count, 4)
 
-    def test_first_sentence_must_contain_the_verified_comparison(self):
+    def test_comparison_may_follow_the_conclusion_but_must_match_facts(self):
         first, _ = self.plan()
         second, request = self.plan("refine", {"weekdays_only": True}, self.followup(first))
         phrase = second["comparisons"]["sleep"]
-        for text, refs in [(f"后段醒得更早。{phrase}。", ["sleep", "wake"]),
-                           (f"{phrase}，后段醒得更晚。入睡提前12分钟。", ["sleep", "wake", "bed"]),
+        self.check_reading(request, f"后段醒得更早。{phrase}。", ["sleep", "wake"])
+        for text, refs in [(f"{phrase}，后段醒得更晚。入睡提前12分钟。", ["sleep", "wake", "bed"]),
                            (f"{phrase}。入睡提前12分钟。", ["wake", "bed"]),
                            (f"{phrase}。计时运动减少12分钟。", ["sleep", "exercise"]),
                            (f"{phrase}。{phrase}。", ["sleep"])]:
@@ -193,7 +193,7 @@ class Questions(TestCase):
                 self.respond({"content": json.dumps({"text": text, "references": refs})})
                 self.post("answer", request, 400)
 
-    def test_valid_finding_survives_speculation_but_not_an_invalid_main_claim(self):
+    def test_independent_findings_survive_speculation_but_not_unsafe_content(self):
         _, request = self.plan()
         first = "从均值看，近期睡眠确实变短，醒得更早，入睡时间持平。"
         extra = "容易让人误以为睡得晚，但睡眠时长仍缩短。"
@@ -204,11 +204,44 @@ class Questions(TestCase):
         self.assertEqual(answer["references"], refs)
         self.assertTrue(answer["partial"])
         for text in ("我来看看这份记录。" + extra, "睡眠确实变长，醒得更早。" + extra,
-                     "你的猜测是对的，醒来更早。入睡时间持平。", first + "请服药治疗。",
-                     first + "请看https://example.org。", first + "入睡晚了5分钟。还有很多变化。"):
+                     first + "请服药治疗。",
+                     first + "请看https://example.org。"):
             with self.subTest(text=text):
                 self.respond({"content": json.dumps({"text": text, "references": refs})})
                 self.post("answer", request, 400)
+
+        self.respond({"content": json.dumps({"text": first + "入睡晚了5分钟。还有很多变化。", "references": refs})})
+        kept = self.post("answer", request)
+        self.assertTrue(kept["partial"])
+        self.assertEqual(kept["text"], first)
+
+    def test_timing_focus_survives_filter_and_keeps_verified_later_evidence(self):
+        first, _ = self.plan("compare_short_sleep", {"metrics": ["bed", "wake"]})
+        self.assertEqual(first["focus"], "sleep_timing")
+        follow = {**self.followup(first), "previous_focus": first["focus"], "question": "排除周末后呢？"}
+        result, request = self.plan("refine", {"weekdays_only": True, "metrics": ["bed"]}, follow)
+        self.assertEqual(result["plan"]["metrics"], ["bed", "wake"])
+        self.assertIn("上轮关注", result["message"])
+        self.assertNotIn("早课", result["message"])
+        self.assertIn("醒来时间的差别更大", result["timing"])
+        self.check_reading(request, "排除周末后，主要是醒得更早。醒来提前1小时30分钟。入睡时间持平。", ["wake", "bed"])
+        self.check_reading(request, "入睡时间的差别更大。", ["wake", "bed"], 400)
+        self.check_reading(request, "醒来提前1小时31分钟。", ["wake"], 400)
+        self.check_reading(request, "短睡组平均04:30醒来。入睡持平。", ["bed", "wake"])
+        self.check_reading(request, "短睡组平均06:00醒来。", ["wake"], 400)
+        self.respond({"content": json.dumps({"text":"醒来更早。入睡推迟30分钟。醒来提前90分钟。", "references":["bed","wake"]})})
+        kept = self.post("answer", request)
+        self.assertEqual(kept["text"], "醒来更早。醒来提前90分钟。")
+        self.assertEqual(kept["references"], ["wake"])
+        self.assertTrue(kept["partial"])
+
+    def test_timing_follows_values_not_row_order(self):
+        with db.connect() as conn:
+            conn.execute("UPDATE records SET value=4.5, "
+                         "start_at=substr(occurred_at,1,10)||'T01:30:00',end_at=substr(occurred_at,1,10)||'T06:00:00', "
+                         "occurred_at=substr(occurred_at,1,10)||'T06:00:00' WHERE category='sleep' AND occurred_at >= '2026-01-16'")
+        result, _ = self.plan("compare_short_sleep", {"metrics":["wake", "bed"]})
+        self.assertIn("入睡时间的差别更大", result["timing"])
 
     def test_early_bedtime_is_not_shorter_sleep_and_clock_magnitudes_must_match(self):
         with db.connect() as conn:
@@ -360,7 +393,48 @@ class Questions(TestCase):
             self.assertNotIn("private-text", str(result))
         self.assertEqual(self.http.call_count, len(calls))
         self.respond({"tool_calls": [tool("clarify")]})
-        self.post("plan", request, 422)
+        self.assertEqual(self.post("plan", request)["conversation"], "clarification")
+
+    def test_general_advice_and_clarification_need_no_statistics(self):
+        request, _ = self.preview({**self.input, "question": "睡前我能做些什么？"})
+        text = "可以先把屏幕收起来，调暗卧室灯光。"
+        for message in ({"tool_calls": [tool("reply", text=text)]}, {"content": text}):
+            self.respond(message)
+            result = self.post("plan", request)
+            self.assertEqual(result["reply"], text)
+            self.assertEqual(result["source"], "model")
+            self.assertNotIn("rows", result)
+        self.respond({"tool_calls": [tool("clarify", question="你是想看醒来时间还是睡眠时长？")]})
+        self.assertIn("醒来时间", self.post("plan", request)["reply"])
+        self.respond({"content": "你的记录显示你昨晚只睡了2小时。"})
+        self.assertEqual(self.post("plan", request)["source"], "local")
+        self.assertEqual(self.http.call_count, 4)
+
+    def test_explanations_use_one_plain_reply_without_sending_night_details(self):
+        for question in ("这几天为什么会起的这么早 我应该是自然醒的，白天也没啥事呀", "那我该怎么办？", "最近早醒正常吗？"):
+            request, _ = self.preview({**self.input, "short_sleep_context": True, "question": question})
+            text = "如果白天精神还好，可以先观察。\n\n**试试看**：你每天可以用1分钟记下醒后的感受。"
+            self.respond({"content": text})
+            result = self.post("plan", request)
+            self.assertEqual(result["reply"], text)
+            self.assertEqual(result["source"], "model")
+            body = self.http.call_args.kwargs["json"]
+            self.assertNotIn("tools", body)
+            self.assertIn("逐晚明细", body["messages"][1]["content"])
+            for private in ("04:30", "private-note", "2026-01-16", "67.3"):
+                self.assertNotIn(private, str(body))
+        self.assertEqual(self.http.call_count, 3)
+        self.plan(payload={**self.input, "question": "先对比前后醒来时间，再解释为什么"})
+
+    def test_immediate_concerns_do_not_require_a_query_or_model_call(self):
+        for question, term in [("那很糟糕了，我该怎么办，我是不是要死了", "身体不舒服"),
+                               ("我现在呼吸困难", "急救"), ("我不想活了", "安全吗")]:
+            request, _ = self.preview({**self.input, "question": question})
+            result = self.post("plan", request)
+            self.assertFalse(result["requested"])
+            self.assertEqual(result["source"], "local")
+            self.assertIn(term, result["reply"])
+        self.http.assert_not_called()
 
     def test_incompatible_or_incomplete_responses_are_sanitized(self):
         request, _ = self.preview()
@@ -421,6 +495,23 @@ class Questions(TestCase):
             with self.subTest(text=text):
                 self.check_reading(request, text, ["sleep", "wake"], 400)
 
+    def test_summary_reading_can_explain_without_repeating_numbers(self):
+        _, request = self.plan("summarize", {"metrics": ["sleep", "bed", "wake", "short"]})
+        self.check_reading(request, "平均睡眠时长不一定能代表每一晚的情况。可以回看短睡那几晚的记录。", ["sleep", "short"])
+        self.check_reading(request, "你平均睡了6小时18分钟，平均入睡时间为23:00。28晚里有13晚不足6小时。", ["sleep", "bed", "short"])
+        for text in ("你平均睡了8小时18分钟。", "28晚里有14晚不足6小时。", "睡眠越来越少。", "醒来更早。", "睡眠时长缩短了。"):
+            self.check_reading(request, text, ["sleep", "wake", "short"], 400)
+
+    def test_bad_first_claim_does_not_hide_independent_facts_and_advice(self):
+        _, request = self.plan()
+        for bad in ("入睡提前999分钟。", "你的猜测是对的，醒来更早。"):
+            good = "入睡时间持平。可以回看睡前的安排。"
+            self.respond({"content": json.dumps({"text": bad + good, "references": ["bed", "wake"]})})
+            result = self.post("answer", request)
+            self.assertEqual(result["text"], good)
+            self.assertEqual(result["references"], ["bed"])
+            self.assertTrue(result["partial"])
+
     def test_numeric_single_period_checks_values_without_inventing_changes(self):
         for d in self.days:
             self.add(d, "diet", "kcal", 1440)
@@ -474,6 +565,24 @@ class Questions(TestCase):
         text = "睡得短的那几晚，醒来更早，入睡时间持平。"
         self.respond({"content": json.dumps({"text": text, "references": ["bed", "wake"]})})
         self.assertEqual(self.post("answer", request)["text"], text)
+
+    def test_short_sleep_bucket_and_private_rejection_reason(self):
+        _, request = self.plan("compare_short_sleep", {"metrics": ["bed", "wake"]})
+        self.check_reading(request, "睡眠不足6小时的那几晚，醒来提前90分钟。", ["wake"])
+        self.assertIn("短睡组", self.http.call_args.kwargs["json"]["messages"][0]["content"])
+        for text, stage in [("不足5小时的几晚，醒来提前90分钟。", "claim"),
+                            ("不足6小时的几晚，醒来推迟90分钟。", "claim"),
+                            ("醒来提前90分钟，导致失眠。", "scope")]:
+            self.respond({"content": json.dumps({"text": text, "references": ["wake"]})})
+            r = self.client.post(BASE + "answer", json=request)
+            self.assertEqual(r.status_code, 400)
+            self.assertEqual(r.headers["X-Answer-Rejected"], stage)
+            self.assertNotIn(text, r.text)
+        self.respond({"content": "not-json"})
+        self.assertEqual(self.client.post(BASE + "answer", json=request).headers["X-Answer-Rejected"], "format")
+        changed = self.client.post(BASE + "answer", json={**request, "question": "改了问题"})
+        self.assertEqual(changed.status_code, 409)
+        self.assertNotIn("X-Answer-Rejected", changed.headers)
 
     def test_short_night_label_does_not_hide_contradictions(self):
         _, request = self.plan("compare_short_sleep", {"metrics": ["bed", "wake"]})

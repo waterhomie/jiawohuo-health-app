@@ -1,3 +1,4 @@
+import { ReplyText, InlineText } from "./ReplyText";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, Info, Sparkles } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -171,8 +172,9 @@ export function AdvicePanel({ category, date, period, model, onModelChange, onVi
           {local?.statistics.map((line, i) => <p key={i}>{line}</p>)}
         </div>}
         {panel === "result" && result && <AdviceCard result={result} dates={dates} overview={category === "overview"} onView={onView}>
-          {open && category === "overview" && <QuestionThread key={model?.service_id} date={end} days={days}
+          {open && category === "overview" && <QuestionThread key={JSON.stringify([model?.service_id, model?.base_url, model?.model, end, days, result.findings[0]?.topic])} date={end} days={days}
             topic={result.findings[0]?.topic ?? null} model={model}
+            nights={result.findings.find(f => f.short_nights?.length)?.short_nights}
             onView={onView && ((target, day) => { setOpen(false); onView(target, day); })} onConfigure={() => setPanel("model")} />}
         </AdviceCard>}
         {panel !== "confirm" && <Button variant={panel === "range" ? "default" : "ghost"} disabled={panel === "range" && !valid}
@@ -193,8 +195,8 @@ function FindingCard({ item, reading, question, onView }: {
     {reading ? <div className="advice-point advice-action">
       <h3>{names[item.topic]} · 值得留意</h3>
       <strong>{item.title}</strong>
-      <p>{reading}</p>
-      {question && <p>{question}</p>}
+      <ReplyText text={reading} />
+      {question && <ReplyText text={question} />}
     </div> : <p>{item.reading}</p>}
     <div className="advice-evidence">
       {item.evidence.map(line => <p key={line}>{line}</p>)}
@@ -227,7 +229,7 @@ function AdviceCard({ result, dates, overview, onView, children }: { result: Int
     {result.mock && result.fallback_reason && <p role="status" className="sheet-hint">{result.fallback_reason}</p>}
     {overview ? <>
       {findings.length ? <FindingCard item={findings[0]} reading={result.text} question={result.suggestion} onView={onView} />
-        : <p className="advice-action">{result.text}</p>}
+        : <div className="advice-action"><ReplyText text={result.text} /></div>}
       {children}
       {findings.length > 1 && <section className="advice-details">
         <h3 className="sheet-hint">其他发现 · 本机统计</h3>
@@ -239,14 +241,14 @@ function AdviceCard({ result, dates, overview, onView, children }: { result: Int
       {!!absent.length && priority && <p className="sheet-hint">本期暂无{absent.map(t => names[t]).join("、")}记录。</p>}
     </> : <>
       <section className="advice-point advice-action" data-category={priority}>
-        <h3>{priority ? `${names[priority]} · 下一步` : result.text}</h3>
-        <strong>{result.suggestion}</strong>
-        {priority && <p>{result.text}</p>}
+        <h3>{priority ? `${names[priority]} · 下一步` : <InlineText text={result.text} />}</h3>
+        <strong><InlineText text={result.suggestion} /></strong>
+        {priority && <ReplyText text={result.text} />}
       </section>
-      {result.alternative && <section className="advice-followup"><h3>换个做法</h3><p>{result.alternative}</p></section>}
+      {result.alternative && <section className="advice-followup"><h3>换个做法</h3><ReplyText text={result.alternative} /></section>}
       {!!result.evidence.length && <section className="advice-followup"><h3>本机数据对照</h3>{evidence}</section>}
       {priority && result.review && <section className="advice-followup">
-        <h3>一周后怎么看</h3><p>{result.review}</p>
+        <h3>一周后怎么看</h3><ReplyText text={result.review} />
       </section>}
     </>}
     {result.model && <div className="advice-source">

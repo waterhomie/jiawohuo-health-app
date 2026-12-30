@@ -88,7 +88,9 @@ export type AdvicePoint = {
   evidence: string[];
 };
 
+export type SleepDetail = { day: string; bed: string; wake: string; minutes: number; recent: boolean };
 export type Finding = {
+  short_nights?: SleepDetail[];
   topic: Category;
   title: string;
   evidence: string[];
@@ -114,11 +116,14 @@ export type Interpret = AdvicePoint & {
 };
 
 export class ConfirmationChanged extends Error {}
+export class AnswerRejected extends Error {}
 
 async function read<T>(res: Response): Promise<T> {
   if (!res.ok) {
     if (res.status >= 500) throw new Error("暂时无法连接服务，请稍后重试。");
     const body = await res.json().catch(() => null);
+    if (res.status === 400 && (res.headers.has("X-Answer-Rejected") ||
+        body?.detail === "回复缺少可核对的依据或超出统计范围，已保留本机对照。")) throw new AnswerRejected(body.detail);
     if (res.status === 409) throw new ConfirmationChanged(body?.detail || "信息已变化，未发送。请重新确认。");
     if (typeof body?.detail === "string") throw new Error(body.detail);
     if (res.status === 422) throw new Error("请检查填写的内容后重试。");
@@ -168,7 +173,11 @@ export type QueryPlan = {
   by: QueryMetric | null;
 };
 
+export type QueryFocus = "sleep_timing" | "duration" | "activity" | "diet";
 export type Question = {
+  short_sleep_context?: boolean;
+  conversation?: "clarification" | "advice" | "discussion";
+  previous_focus?: QueryFocus;
   date: string;
   days: number;
   topic: Category | null;
@@ -188,7 +197,10 @@ export type QueryRow = {
   change: string | null;
   eligible: boolean;
 };
+export type DiaryReply = QuerySource & { conversation: Question["conversation"]; reply: string; source: "local" | "model"; requested: boolean };
 export type QueryResult = QuestionPreview & QuerySource & {
+  focus?: QueryFocus | null;
+  timing?: string | null;
   plan: QueryPlan;
   context_id: string;
   comparisons: Partial<Record<QueryMetric, string>>;
@@ -198,16 +210,17 @@ export type QueryResult = QuestionPreview & QuerySource & {
 };
 export type QueryAnswer = QuerySource & { text: string; references: QueryMetric[]; partial: boolean };
 
-const questionRequest = <T,>(action: string, body: Question) =>
+const questionRequest = <T,>(action: string, body: Question, signal?: AbortSignal) =>
   fetch(`/api/interpret/question/${action}`, {
+    signal,
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   }).then((r) => read<T>(r));
 
-export const previewQuestion = (input: Question) => questionRequest<QuestionPreview>("preview", input);
-export const planQuestion = (input: Question & { snapshot: string }) => questionRequest<QueryResult>("plan", input);
-export const answerQuestion = (input: Question & { snapshot: string; plan: QueryPlan }) => questionRequest<QueryAnswer>("answer", input);
+export const previewQuestion = (input: Question, signal?: AbortSignal) => questionRequest<QuestionPreview>("preview", input, signal);
+export const planQuestion = (input: Question & { snapshot: string }, signal?: AbortSignal) => questionRequest<QueryResult | DiaryReply>("plan", input, signal);
+export const answerQuestion = (input: Question & { snapshot: string; plan: QueryPlan }, signal?: AbortSignal) => questionRequest<QueryAnswer>("answer", input, signal);
 
 export const estimateMeal = (input: { text: string } | { image: string }, serviceId: string) =>
   fetch("/api/estimate/ai", {

@@ -227,6 +227,8 @@ def select_tool(system: str, user: str, tools: list[dict], *, service_id: str) -
             raise ModelServiceError("服务不接受工具请求，请确认模型支持 Chat Completions 工具调用。") from None
         raise
     calls = message.get("tool_calls")
+    if calls is None and isinstance(message.get("content"), str) and message["content"].strip():
+        return "reply", {"text": message["content"].strip()}, metadata
     if not isinstance(calls, list) or len(calls) != 1 or not isinstance(calls[0], dict):
         raise ModelServiceError("未收到单个工具调用。请明确日期和指标，或换用支持工具调用的模型。")
     call = calls[0]
